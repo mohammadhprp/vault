@@ -1,0 +1,46 @@
+import Foundation
+
+@main
+struct VaultTests {
+  static func main() throws {
+    let fixture = """
+      {"type":1,"id":"00000000-0000-4000-8000-000000000001","reprompt":0,
+       "name":"Example Mail","favorite":true,"organizationId":null,"deletedDate":null,
+       "login":{"username":"alice","password":"synthetic-only","totp":"dummy",
+                "uris":[{"uri":"https://example.invalid"}]}}
+      """
+    var object = try JSONSerialization.jsonObject(with: Data(fixture.utf8)) as! JSON
+    let model = Vault()
+    guard let item = Item.parse(object, trash: false) else { fatalError("Personal login rejected") }
+    model.items = [item]
+    assert(model.matches("ALICE mail", filter: 7).count == 1)
+    assert(model.matches("example.invalid", filter: 6).count == 1)
+    assert(model.matches("synthetic-only", filter: 0).isEmpty)
+    assert(model.matches("", filter: 2).isEmpty)
+    assert(model.matches("", filter: 0).count == 1)
+    assert(Item.parse(object, trash: true) == nil)
+    object["deletedDate"] = "2026-01-01"
+    assert(Item.parse(object, trash: true) != nil)
+    assert(Item.parse(object, trash: false) == nil)
+    object["deletedDate"] = NSNull()
+    object["organizationId"] = "shared"
+    assert(Item.parse(object, trash: false) == nil)
+    object["organizationId"] = NSNull()
+    object["reprompt"] = 1
+    assert(Item.parse(object, trash: false) == nil)
+    model.draft = item
+    model.selected = item.id
+    model.query = "mail"
+    let token = model.generation
+    model.lock()
+    assert(model.items.isEmpty && model.draft == nil && model.selected == nil)
+    assert(model.generation != token && model.query.isEmpty)
+
+    let profile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: profile) }
+    let generated = try BW.text(
+      BW.run(["generate", "-ulns", "--length", "24"], directory: profile))
+    assert(generated.count == 24)
+    print("Passed: item policy, search, lock, isolated CLI generation")
+  }
+}

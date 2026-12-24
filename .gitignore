@@ -1,0 +1,13 @@
+.DS_Store
+.blood/
+.build/
+.test-profile/
+*.app/
+*.a
+*.dSYM/
+.env*
+data.json
+*.pem
+*.p12
+*.mobileprovision
+xcuserdata/
