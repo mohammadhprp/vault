@@ -80,8 +80,19 @@ pub fn login(
     let domain = if eu { "bitwarden.eu" } else { "bitwarden.com" };
     let api = format!("https://api.{domain}");
     let identity = format!("https://identity.{domain}");
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(
+        "bitwarden-client-name",
+        reqwest::header::HeaderValue::from_static("desktop"),
+    );
+    headers.insert(
+        "bitwarden-client-version",
+        reqwest::header::HeaderValue::from_static(env!("CARGO_PKG_VERSION")),
+    );
     let client = Client::builder()
+        .default_headers(headers)
         .https_only(true)
+        .connect_timeout(Duration::from_secs(12))
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(40))
         .user_agent("vault/0.1.0 (macOS)")
@@ -92,7 +103,7 @@ pub fn login(
         .json(&json!({"email":email}))
         .send()
         .and_then(|r| r.error_for_status())
-        .map_err(|_| NETWORK)?
+        .map_err(|_| "Cannot reach Bitwarden prelogin.")?
         .json()
         .map_err(|_| FORMAT)?;
     let kdf = Kdf::from_wire(
@@ -133,7 +144,7 @@ pub fn login(
         .header("Device-Type", "7")
         .form(&form)
         .send()
-        .map_err(|_| NETWORK)?;
+        .map_err(|_| "Cannot reach Bitwarden sign-in.")?;
     if response.status().as_u16() == 429 {
         return Err("Too many attempts. Wait before trying again.");
     }
