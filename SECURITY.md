@@ -18,6 +18,11 @@ ad hoc signed by default. Use a disposable account.
 - An optional PIN protects an in-memory copy of the user key with Argon2id.
   A restart removes it. A short PIN is weaker than a strong master password;
   app-level attempt limits cannot protect against a memory dump.
+- Lock retains the most recent encrypted ciphers and folders in memory for
+  read-only access. Changes made elsewhere, including revoked access, may
+  remain unseen until sync. Sign out or quit to discard the snapshot.
+- Website icons are opt-in. Enabling them sends login hostnames to the
+  regional Bitwarden icon service. Icons are cached in memory until lock.
 - `openwarden` handles key derivation and encryption. Authentication uses
   HTTPS and a password-derived hash. During verification vault keeps the
   derived hash and wrapping key in memory. Secure erasure of all copies is unverified.
