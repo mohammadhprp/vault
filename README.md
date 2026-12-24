@@ -4,7 +4,7 @@ A native macOS menu bar client for personal Bitwarden accounts, built with
 [Blood](https://github.com/anomalyco/blood) and [Rune](https://github.com/anomalyco/rune).
 It connects directly to Bitwarden US or EU without the Bitwarden CLI.
 
-[Download for Apple silicon](https://github.com/mohammadhprp/vault/releases/latest/download/vault.dmg) · [Release notes](https://github.com/mohammadhprp/vault/releases)
+[Download for Apple silicon](https://github.com/mohammadhprp/vault/releases/latest/download/vault.dmg) · [Release notes](https://github.com/mohammadhprp/vault/releases) · [Changelog](CHANGELOG.md)
 
 <p align="center">
   <a href="assets/menu.png"><img src="assets/menu.png" width="31%" alt="Menu bar quick access showing favorites and copy actions"></a>
