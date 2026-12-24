@@ -1,67 +1,42 @@
-# Vault
+# vault
 
-An independent macOS client for personal Bitwarden vaults. Search logins from the
-menu bar, copy a password or verification code, and manage items in the main window.
+A native macOS menu bar client for personal Bitwarden accounts, built with
+[Blood](https://github.com/anomalyco/blood) and [Rune](https://github.com/anomalyco/rune).
+It connects directly to Bitwarden US or EU without the Bitwarden CLI.
 
-**Experimental, unaudited, and under development. Use a disposable account.**
-The app can modify remote records. Account login, sync, TOTP retrieval, and
-writes still need end-to-end testing against Bitwarden.
+**Experimental and unaudited.** Use a disposable account. The app can change
+remote records. Live testing has reached new-device verification; full sign-in,
+sync and writes still need end-to-end testing.
 
 ## Build and run
 
-Requirements: Apple Silicon, macOS 15 or later, recent Xcode Command Line Tools,
-[Blood 0.0.19](https://github.com/anomalyco/blood/releases/tag/v0.0.19),
-and the official [Bitwarden CLI](https://bitwarden.com/help/cli/) at
-`/opt/homebrew/bin/bw`. For a Node-based CLI, install Node in Homebrew's
-`bin` or `opt/node@24/bin` directory. The local build uses ad hoc signing.
+On Apple Silicon with macOS 15 or later, install Xcode Command Line Tools,
+Blood 0.0.22 and rustup. The repository pins Rust 1.99.1.
 
 ```sh
-git clone https://github.com/mohammadhprp/Vault.git
-cd Vault
+git clone https://github.com/mohammadhprp/vault.git
+cd vault
 make test build
-open .build/Vault.app
+open dist/vault.app
 ```
 
-`make run` rebuilds and opens Vault. `make clean` removes `.build/` only.
-Tests use synthetic records and run the CLI generator in a temporary profile.
+`make run` rebuilds and opens the app. Local builds are ad hoc signed by default.
 
-## First use
+## Quick access
 
-1. Select **Sign in** for a test account. Vault uses a dedicated CLI profile.
-   For two-step login, use the Terminal command shown below and then choose
-   **Unlock** in Vault. Treat any session key printed by the CLI as a secret.
-2. Select **Sync** to refresh the local cache. Sync before editing, especially
-   if you use another client. Changes are submitted through `bw`.
-3. Use **Vault → Settings** to turn menu bar access on or off and choose the
-   inactivity timeout. Press **⇧⌘L** to lock both views and discard drafts.
+Choose your account’s region and sign in. If Bitwarden emails a device code,
+enter the latest code in the verification screen. Closing the main window
+leaves vault in the menu bar, without a Dock icon.
 
-```sh
-BITWARDENCLI_APPDATA_DIR="$HOME/Library/Application Support/Vault/Bitwarden" bw login
-```
+- Click the menu bar icon to search, filter favorites, copy fields or add an item.
+- Manage logins, notes, cards, identities and SSH key items in the main window.
+- Generate passwords and calculate TOTP codes locally from a stored secret.
+- In the main window, use ⌘F to search, ⌘R to sync and ⌘L to lock.
+  Locking requires a fresh sign-in.
 
-## Scope
+Organization items, reprompt-protected records, browser autofill, passkeys,
+SSH agent integration and offline unlock are outside this preview.
 
-| Area | Implemented in this preview |
-| --- | --- |
-| Personal items | Create, view, edit, trash, and restore logins, cards, identities, and secure notes |
-| Search | Multi-word matching, favorites, type filters, and a verification-code filter |
-| Quick access | Search up to 30 matching logins at a time; copy username, password, or current TOTP code |
-| Generator | Passwords and passphrases in the login editor |
-| TOTP | Enter a key or `otpauth` URI and copy codes via `bw get totp`; Bitwarden plan restrictions apply |
-| Locking | Manual, idle, sleep, and session lock; clipboard clearing after 30 seconds |
+[Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)
 
-Quick access pauses while browsing Trash. The editor supports the first URI
-and displays existing custom fields in the detail view. Shared items, reprompt
-items, and unsupported record types are excluded. Vault lacks passkey workflows,
-AutoFill, Touch ID, attachments, Send, folder management, multiple accounts,
-automatic sync, and integrated two-step sign-in. Use the official client for those.
-
-## Architecture
-
-Blood implements search ranking, record eligibility, and timeout policy. SwiftUI
-and AppKit provide the interface and lifecycle. A serial worker invokes the
-official Bitwarden CLI for account access, encryption, sync, generation, and TOTP.
-The [source map](AGENTS.md#project-layout) describes each directory.
-
-Please read [Security](SECURITY.md) and [Contributing](CONTRIBUTING.md).
-Released under [MIT](LICENSE). Vault is unaffiliated with Bitwarden.
+Independent project, unaffiliated with Bitwarden.

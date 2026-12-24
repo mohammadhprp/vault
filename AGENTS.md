@@ -1,6 +1,6 @@
-# Working on Vault
+# Working on vault
 
-Vault is an experimental macOS client for personal Bitwarden accounts. Read
+`vault` is an experimental macOS client for personal Bitwarden accounts. Read
 [SECURITY.md](SECURITY.md) before changing authentication, storage, or clipboard behavior.
 
 ## Commit messages
@@ -25,26 +25,24 @@ feat(tests): cover locked sessions
 
 ## Project layout
 
-- `Core/` contains Blood policy and search functions. Keep the exported C ABI small.
-- `Sources/App/` owns session state and the macOS lifecycle.
-- `Sources/Bitwarden/` is the only layer that may launch `bw`.
-- `Sources/Models/` maps CLI responses to app types.
-- `Sources/Views/` contains SwiftUI views. Route actions through the shared model.
-- `Tests/` covers the Swift/Blood boundary. Keep Blood unit tests next to their functions.
-- `Resources/` contains bundle metadata. `.build/` and `.blood/` are local outputs.
+- `src/core/` contains Blood policies, sibling tests and Rust bindings. Keep the C ABI small.
+- `src/app/` owns the Rune windows, menu bar, session and interaction tests.
+- `src/bitwarden/` handles HTTPS, authentication, encryption and personal items.
+- `src/otp.rs` generates verification codes locally.
+- `assets/` contains the icon and bundle metadata. `scripts/bundle.sh` packages `dist/vault.app`.
 
 ## Workflow
 
 1. Inspect the working tree. Preserve unrelated edits.
-2. Run `blood test` while iterating on the core. Run `make format` after Swift edits.
+2. Run `blood test` while iterating on the core. Run `make format` after Rust edits.
 3. Run `make test build` and `git diff --check` before submitting changes.
 4. For UI changes, smoke-test the relevant flow with synthetic data. Report anything untested.
 5. Inspect the staged diff and file list for secrets and generated files before committing.
 
 ## Security rules
 
-Use disposable profiles and synthetic records. Never inspect a contributor's real
-vault, print CLI output containing secrets, or put credentials in command arguments.
+Use disposable accounts and synthetic records. Never inspect a contributor's real
+vault, print authentication responses, or put credentials in command arguments.
 Preserve unknown item fields and reject unsupported access policies. Check both
 the main window and menu bar on lock, including outstanding asynchronous work.
-Keep cryptography in the official CLI. Report vulnerabilities privately.
+Use established cryptographic libraries. Report vulnerabilities privately.

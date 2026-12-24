@@ -1,29 +1,25 @@
 # Security
 
-Report vulnerabilities through [GitHub private vulnerability reporting](https://github.com/mohammadhprp/Vault/security/advisories/new).
-Provide reproduction steps with synthetic data, the affected commit, and your
-macOS, Blood, and CLI versions. Never include a real vault, credentials, session
-keys, TOTP seeds, raw CLI output, or screenshots of private data.
+[Report vulnerabilities privately](https://github.com/mohammadhprp/vault/security/advisories/new).
+Include the commit, macOS version and reproduction steps using synthetic data.
+Never attach credentials, verification codes, tokens, raw responses or vault data.
 
-## Preview limitations
+Only `main` receives fixes. This preview is unaudited, unsandboxed and locally
+ad hoc signed by default. Use a disposable account.
 
-Vault has no audited or production-supported release. Use disposable accounts.
-Only the latest `main` branch receives fixes.
+## What stays on the Mac
 
-- The app trusts the local Homebrew `bw` executable and its runtime. It is
-  ad hoc signed, unsandboxed, and has no protection against a compromised Mac.
-- The CLI owns its persistent cache in `~/Library/Application Support/Vault/Bitwarden`.
-  Signing out and locking are separate operations. Locking leaves this profile on disk.
-- The master password and item payloads go through standard input. The account
-  email appears in login arguments. The CLI receives a session key via
-  `BW_SESSION`; processes able to inspect its environment may read it.
-- `bw list items` returns decrypted records before Vault filters them. Supported
-  records remain in memory while unlocked. Hiding restricted records in the UI
-  does not prevent the CLI from decrypting them. Swift and the CLI may retain
-  memory after lock. Secure erasure is unverified.
-- Lock clears app state and ignores late responses. A running CLI process can
-  finish a write after lock. CLI locking is queued and best effort. Sync manually;
-  concurrent edits across clients can result in lost changes.
-- The clipboard is shared with other apps. The concealed marker and delayed
-  clearing cannot prevent clipboard managers, other devices, or apps from
-  retaining copies. A crash can leave copied text on the clipboard.
+- The app stores a device identifier in
+  `~/Library/Application Support/io.github.mohammadhprp.vault/device`.
+  It does not intentionally persist access tokens or decrypted vault records.
+- `openwarden` handles key derivation and encryption. Authentication uses
+  HTTPS and a password-derived hash. The master password remains in memory
+  during verification. Secure erasure of all memory copies is unverified.
+- Both windows share a session. Closing the main window keeps it active.
+  Lock manually with ⌘L before leaving the Mac. Idle timeout, sleep and screen
+  lock also trigger locking. In-flight writes may complete after locking.
+- Clipboard clearing after 30 seconds is best effort. Other apps, clipboard
+  managers or devices can retain copies. A crash may leave clipboard data intact.
+
+Sync before editing. Revision checks cannot prevent every concurrent change.
+Keep an independent backup before testing writes.

@@ -1,4 +1,4 @@
-# Contributing to Vault
+# Contributing to vault
 
 Start with the [build instructions](README.md#build-and-run). Discuss substantial
 changes in an issue before opening a pull request. Send security findings through
@@ -20,8 +20,8 @@ See [AGENTS.md](AGENTS.md#commit-messages) for the full convention.
    a pull request against `main`.
 
 Use the commit convention for your pull request title. Describe the problem,
-your approach, tests run, and any unverified behavior. Call out changes to CLI
-arguments, permissions, credential handling, or data written to Bitwarden.
+your approach, tests run, and any unverified behavior. Call out changes to API
+requests, permissions, credential handling, or data written to Bitwarden.
 Use synthetic examples in screenshots, issues, and fixtures.
 
 Contributions are distributed under the project's [MIT license](LICENSE).
