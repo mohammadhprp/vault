@@ -1,0 +1,39 @@
+namespace vault
+
+// Field schema is shared by the editor and the encrypted sync adapter.
+priv const GROUPS: Vec<str> = ["", "login", "secureNote", "card", "identity", "sshKey"]
+priv const FIELDS: Vec<str> = [
+    "",
+    "username,password,totp",
+    "",
+    "cardholderName,brand,number,expMonth,expYear,code",
+    "title,firstName,middleName,lastName,company,email,phone,username,address1,address2,address3,city,state,postalCode,country,ssn,passportNumber,licenseNumber",
+    "publicKey,keyFingerprint,privateKey"
+]
+
+@export("vault_schema")
+pub fn schema(kind: u64, mut output: [u8]) -> u64 {
+    if kind == 0 || kind >= GROUPS.len() { return 0 }
+    let value = "${GROUPS[kind]}:${FIELDS[kind]}"
+    if output.len() < value.len() { return 0 }
+    for i in 0..value.len() { output[i] = value.byte(i) }
+    value.len()
+}
+
+@export("vault_sensitive")
+pub fn sensitive(field: [u8]) -> i32 {
+    let name = std.text.from_utf8_slice(field) ?? ""
+    match name {
+        "username" | "brand" | "email" | "publicKey" | "keyFingerprint" | "uri" | "name" => 0
+        _ => 1
+    }
+}
+
+@export("vault_revision")
+pub fn revision(original: [u8], current: [u8]) -> i32 {
+    if original.len() == 0 || original.len() != current.len() { return 0 }
+    for i in 0..original.len() {
+        if original[i] != current[i] { return 0 }
+    }
+    1
+}

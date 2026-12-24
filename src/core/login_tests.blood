@@ -1,0 +1,17 @@
+namespace vault
+
+test "device approval stays distinct from account two factor" {
+    assert challenge("new device verification required", 1) == 1
+    assert challenge("", 3) == 2
+    assert challenge("", 2) == 3
+    assert can_submit("sample@example.invalid", 10, 1, 0) == 0
+    assert can_submit("sample@example.invalid", 10, 1, 6) == 1
+    assert otp_options(6, 30, 10) == 1
+    assert otp_options(8, 0, 20) == 0
+}
+
+test "keyboard navigation wraps and handles zero results" {
+    assert move_selection(0, 0, 1) == -1
+    assert move_selection(0, 3, -1) == 2
+    assert move_selection(2, 3, 1) == 0
+}

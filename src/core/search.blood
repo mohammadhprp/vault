@@ -5,7 +5,7 @@ namespace vault
 pub fn rank(title: [u8], details: [u8], query: [u8], kind: i32, filter: i32, favorite: i32, otp: i32) -> i32 {
     if filter == 6 && favorite == 0 { return 0 }
     if filter == 7 && otp == 0 { return 0 }
-    if filter > 0 && filter < 6 && filter != kind { return 0 }
+    if filter > 0 && filter <= 5 && filter != kind { return 0 }
     let name = std.text.from_utf8_slice(title) ?? ""
     let extra = std.text.from_utf8_slice(details) ?? ""
     let text = std.text.from_utf8_slice(query) ?? ""
@@ -24,7 +24,7 @@ pub fn rank(title: [u8], details: [u8], query: [u8], kind: i32, filter: i32, fav
 // Fail closed for unsupported records and vault policies this client cannot enforce.
 @export("vault_access")
 pub fn access(kind: i32, reprompt: i32, shared: i32, deleted: i32) -> i32 {
-    if reprompt != 0 || shared != 0 || kind < 1 || kind > 4 { return 0 }
+    if reprompt != 0 || shared != 0 || kind < 1 || kind > 5 { return 0 }
     if deleted != 0 { return 2 }
     1
 }
@@ -33,20 +33,4 @@ pub fn access(kind: i32, reprompt: i32, shared: i32, deleted: i32) -> i32 {
 pub fn expired(idle: u64, minutes: u64) -> i32 {
     if minutes > 60 || idle >= minutes * 60 { return 1 }
     0
-}
-
-test "search combines username and title and filters favorites" {
-    assert rank("mail", "alice", "ali mail", 1, 0, 0, 0) > 0
-    assert rank("mail", "alice", "ali bob", 1, 0, 1, 0) == 0
-    assert rank("mail", "alice", "", 1, 6, 0, 1) == 0
-    assert rank("mail", "alice", "", 1, 7, 1, 0) == 0
-    assert rank("mail", "alice", "", 1, 2, 1, 1) == 0
-}
-
-test "restricted records and lock boundary" {
-    assert access(1, 1, 0, 0) == 0
-    assert access(1, 0, 1, 0) == 0
-    assert access(1, 0, 0, 1) == 2
-    assert expired(299, 5) == 0
-    assert expired(300, 5) == 1
 }

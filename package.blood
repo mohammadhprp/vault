@@ -1,4 +1,5 @@
 Package {
     name: "vault"
+    src: "src/core"
     ffi: Ffi { symbols: ["vault_*"] }
 }

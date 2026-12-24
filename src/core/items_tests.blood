@@ -1,0 +1,10 @@
+namespace vault
+
+test "unknown fields stay hidden and updates require matching revisions" {
+    assert sensitive("privateKey") == 1
+    assert sensitive("unknown") == 1
+    assert sensitive("publicKey") == 0
+    assert revision("", "") == 0
+    assert revision("one", "two") == 0
+    assert revision("one", "one") == 1
+}

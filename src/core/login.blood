@@ -1,0 +1,39 @@
+namespace vault
+
+// 1: new device email, 2: authenticator, 3: account email, 4: unsupported challenge.
+@export("vault_challenge")
+pub fn challenge(message: [u8], providers: i32) -> i32 {
+    let detail = std.text.from_utf8_slice(message) ?? ""
+    if detail.contains("new device verification required") { return 1 }
+    if providers & 1 != 0 { return 2 }
+    if providers & 2 != 0 { return 3 }
+    if providers != 0 { return 4 }
+    0
+}
+
+@export("vault_can_submit")
+pub fn can_submit(email: [u8], password_len: u64, step: i32, code_len: u64) -> i32 {
+    let address = std.text.from_utf8_slice(email) ?? ""
+    if address.is_empty() || !address.contains("@") || address.contains(" ") { return 0 }
+    if password_len == 0 { return 0 }
+    if step == 0 { return 1 }
+    if step >= 1 && step <= 3 && code_len >= 6 && code_len <= 8 { return 1 }
+    0
+}
+
+@export("vault_otp_options")
+pub fn otp_options(digits: u64, period: u64, bytes: u64) -> i32 {
+    if bytes < 10 || period < 1 || period > 3600 { return 0 }
+    if digits < 6 || digits > 8 { return 0 }
+    1
+}
+
+@export("vault_move")
+pub fn move_selection(selected: i32, count: i32, delta: i32) -> i32 {
+    if count <= 0 { return -1 }
+    if selected < 0 && delta < 0 { return count - 1 }
+    if selected < 0 { return 0 }
+    if delta < 0 { return if selected == 0 { count - 1 } else { selected - 1 } }
+    if selected >= count - 1 { return 0 }
+    selected + 1
+}

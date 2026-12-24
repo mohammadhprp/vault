@@ -1,0 +1,20 @@
+namespace vault
+
+test "search combines username and title and filters favorites" {
+    assert rank("mail", "alice", "ali mail", 1, 0, 0, 0) > 0
+    assert rank("mail", "alice", "ali bob", 1, 0, 1, 0) == 0
+    assert rank("mail", "alice", "", 1, 6, 0, 1) == 0
+    assert rank("mail", "alice", "", 1, 7, 1, 0) == 0
+    assert rank("mail", "alice", "", 1, 2, 1, 1) == 0
+}
+
+test "restricted records and lock boundary" {
+    assert access(1, 1, 0, 0) == 0
+    assert access(1, 0, 1, 0) == 0
+    assert access(1, 0, 0, 1) == 2
+    assert expired(299, 5) == 0
+    assert expired(300, 5) == 1
+    assert access(5, 0, 0, 0) == 1
+    assert rank("server", "ssh", "", 5, 5, 0, 0) > 0
+    assert rank("login", "user", "", 1, 5, 0, 0) == 0
+}
