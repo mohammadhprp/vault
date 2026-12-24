@@ -67,8 +67,16 @@ pub fn run() {
         on_key: Some(key),
         ..AppSpec::new("vault", (1080., 710.), State::startup, ui::view)
     })
-    .accessory()
     .keep_running()
+    .on_reopen(|s, _, _| {
+        if let Some(main) = &s.main {
+            main.open();
+            main.focus();
+            true
+        } else {
+            false
+        }
+    })
     .on_power(|s, event, _| {
         if matches!(
             event,

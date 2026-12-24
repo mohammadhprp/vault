@@ -38,7 +38,7 @@ open dist/vault.app
 
 Choose your account’s region and sign in. If Bitwarden emails a device code,
 enter the latest code in the verification screen. Closing the main window
-leaves vault in the menu bar, without a Dock icon.
+keeps vault running. Click the Dock icon to reopen the window.
 
 - Click the menu bar icon to search, filter favorites, copy fields or add an item.
 - Browse My folders, filter by category, and assign items to existing Bitwarden
