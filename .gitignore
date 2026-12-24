@@ -1,6 +1,7 @@
 .DS_Store
 .blood/
 .build/
+/target/
 .test-profile/
 *.app/
 *.a
