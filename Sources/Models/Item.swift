@@ -20,6 +20,14 @@ struct Item: Identifiable {
   func value(_ key: String) -> String { fields[key] as? String ?? "" }
   var uris: [JSON] { fields["uris"] as? [JSON] ?? [] }
   var otp: Bool { !value("totp").isEmpty }
+
+  func matchesRevision(_ latest: JSON, trash: Bool) -> Bool {
+    guard let fresh = Item.parse(latest, trash: trash),
+      fresh.id == id, fresh.kind == kind,
+      let revision = latest["revisionDate"] as? String, !revision.isEmpty
+    else { return false }
+    return revision == data["revisionDate"] as? String
+  }
   var subtitle: String {
     switch kind {
     case 1: return value("username")

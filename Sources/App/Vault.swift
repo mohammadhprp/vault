@@ -1,6 +1,17 @@
 import SwiftUI
 
+// A worker can still be syncing when the user locks the main window.
+private final class Session {
+  private let mutex = NSLock()
+  private var active = true
+  func invalidate() { mutex.withLock { active = false } }
+  func check() throws {
+    guard mutex.withLock({ active }) else { throw CancellationError() }
+  }
+}
+
 final class Vault: ObservableObject {
+  private var sessionState = Session()
   @Published var open = false
   @Published var busy = false
   @Published var message = ""
@@ -36,6 +47,8 @@ final class Vault: ObservableObject {
     if activity { last = now }
   }
   func lock() {
+    sessionState.invalidate()
+    sessionState = Session()
     if open || busy {
       BW.queue.async { _ = try? BW.run(["lock"]) }
     }
@@ -128,19 +141,29 @@ final class Vault: ObservableObject {
     }
   }
   func mutate(_ item: Item, _ action: String) {
+    guard open, !busy else { return }
+    let state = sessionState
     perform("Change couldn’t be confirmed. Sync before retrying.") { session in
       let id = item.id
-      if !id.isEmpty && action != "restore" {
-        let raw = try BW.run(["get", "item", id], session: session)
-        guard let latest = try JSONSerialization.jsonObject(with: raw) as? JSON,
-          let fresh = Item.parse(latest, trash: false), fresh.id == id,
-          let revision = latest["revisionDate"] as? String,
-          revision == item.data["revisionDate"] as? String
-        else { throw Failure.format }
+      if !id.isEmpty {
+        _ = try BW.run(["sync"], session: session)
+        if action == "restore" {
+          let raw = try BW.run(["list", "items", "--trash"], session: session)
+          guard let rows = try JSONSerialization.jsonObject(with: raw) as? [JSON],
+            let latest = rows.first(where: { $0["id"] as? String == id }),
+            item.matchesRevision(latest, trash: true)
+          else { throw Failure.format }
+        } else {
+          let raw = try BW.run(["get", "item", id], session: session)
+          guard let latest = try JSONSerialization.jsonObject(with: raw) as? JSON,
+            item.matchesRevision(latest, trash: false)
+          else { throw Failure.format }
+        }
       }
       let body =
         action == "edit" || action == "create"
         ? try JSONSerialization.data(withJSONObject: item.data) : nil
+      try state.check()
       _ = try BW.run(
         [action, "item"] + (id.isEmpty ? [] : [id]), session: session,
         stdin: body?.base64EncodedData())

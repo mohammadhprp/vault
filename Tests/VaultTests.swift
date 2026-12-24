@@ -4,7 +4,7 @@ import Foundation
 struct VaultTests {
   static func main() throws {
     let fixture = """
-      {"type":1,"id":"00000000-0000-4000-8000-000000000001","reprompt":0,
+        {"type":1,"id":"00000000-0000-4000-8000-000000000001","reprompt":0,"revisionDate":"2026-01-01",
        "name":"Example Mail","favorite":true,"organizationId":null,"deletedDate":null,
        "login":{"username":"alice","password":"synthetic-only","totp":"dummy",
                 "uris":[{"uri":"https://example.invalid"}]}}
@@ -13,6 +13,12 @@ struct VaultTests {
     let model = Vault()
     guard let item = Item.parse(object, trash: false) else { fatalError("Personal login rejected") }
     model.items = [item]
+    assert(item.matchesRevision(object, trash: false))
+    var changed = object
+    changed["revisionDate"] = "2026-01-02"
+    assert(!item.matchesRevision(changed, trash: false))
+    changed.removeValue(forKey: "revisionDate")
+    assert(!item.matchesRevision(changed, trash: false))
     assert(model.matches("ALICE mail", filter: 7).count == 1)
     assert(model.matches("example.invalid", filter: 6).count == 1)
     assert(model.matches("synthetic-only", filter: 0).isEmpty)
