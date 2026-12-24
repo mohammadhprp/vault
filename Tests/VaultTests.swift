@@ -41,6 +41,13 @@ struct VaultTests {
     let generated = try BW.text(
       BW.run(["generate", "-ulns", "--length", "24"], directory: profile))
     assert(generated.count == 24)
+    let sample = Data("synthetic-only".utf8)
+    let encoded = try BW.text(BW.run(["encode"], stdin: sample, directory: profile))
+    assert(encoded == sample.base64EncodedString())
+    do {
+      _ = try BW.authenticate(email: "", password: "first\r\nsecond", directory: profile)
+      fatalError("A multi-line password would be truncated by --passwordfile")
+    } catch Failure.format {}
     print("Passed: item policy, search, lock, isolated CLI generation")
   }
 }

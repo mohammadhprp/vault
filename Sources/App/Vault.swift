@@ -97,8 +97,7 @@ final class Vault: ObservableObject {
   func unlock(_ password: String, email: String) {
     last = ProcessInfo.processInfo.systemUptime
     perform("Couldn’t sign in. Check your password, or use Terminal for two-step login.") { _ in
-      let cmd = email.isEmpty ? ["unlock"] : ["login", email]
-      return try BW.text(BW.run(cmd + ["--passwordenv", "VAULT_MASTER"], password: password))
+      try BW.authenticate(email: email, password: password)
     } done: { session in
       self.key = session
       self.open = true
@@ -142,7 +141,9 @@ final class Vault: ObservableObject {
       let body =
         action == "edit" || action == "create"
         ? try JSONSerialization.data(withJSONObject: item.data) : nil
-      _ = try BW.run([action, "item"] + (id.isEmpty ? [] : [id]), session: session, input: body)
+      _ = try BW.run(
+        [action, "item"] + (id.isEmpty ? [] : [id]), session: session,
+        stdin: body?.base64EncodedData())
     } done: { _ in
       self.draft = nil
       self.reload()

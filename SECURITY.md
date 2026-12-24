@@ -14,9 +14,9 @@ Only the latest `main` branch receives fixes.
   ad hoc signed, unsandboxed, and has no protection against a compromised Mac.
 - The CLI owns its persistent cache in `~/Library/Application Support/Vault/Bitwarden`.
   Signing out and locking are separate operations. Locking leaves this profile on disk.
-- The master password and session key are passed to child processes through
-  environment variables. Processes capable of inspecting those environments
-  could read them. New and edited item payloads go through standard input.
+- The master password and item payloads go through standard input. The account
+  email appears in login arguments. The CLI receives a session key via
+  `BW_SESSION`; processes able to inspect its environment may read it.
 - `bw list items` returns decrypted records before Vault filters them. Supported
   records remain in memory while unlocked. Hiding restricted records in the UI
   does not prevent the CLI from decrypting them. Swift and the CLI may retain

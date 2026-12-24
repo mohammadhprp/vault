@@ -8,8 +8,21 @@ enum BW {
   static let directory = FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent("Library/Application Support/Vault/Bitwarden")
 
+  static func authenticate(email: String, password: String, directory: URL = BW.directory) throws
+    -> String
+  {
+    guard !password.isEmpty, password.rangeOfCharacter(from: .newlines) == nil,
+      !email.hasPrefix("-")
+    else { throw Failure.format }
+    let command = email.isEmpty ? ["unlock"] : ["login", email]
+    return try text(
+      run(
+        command + ["--passwordfile", "/dev/stdin"], stdin: Data((password + "\n").utf8),
+        directory: directory))
+  }
+
   static func run(
-    _ args: [String], session: String = "", password: String = "", input: Data? = nil,
+    _ args: [String], session: String = "", stdin: Data? = nil,
     directory: URL = BW.directory
   ) throws -> Data {
     try FileManager.default.createDirectory(
@@ -26,16 +39,20 @@ enum BW {
       "BITWARDENCLI_APPDATA_DIR": directory.path,
     ]
     if !session.isEmpty { env["BW_SESSION"] = session }
-    if !password.isEmpty { env["VAULT_MASTER"] = password }
     p.environment = env
     p.standardOutput = out
     p.standardError = FileHandle.nullDevice
-    p.standardInput = input == nil ? FileHandle.nullDevice : pipe.fileHandleForReading
+    p.standardInput = stdin == nil ? FileHandle.nullDevice : pipe.fileHandleForReading
     try p.run()
-    if let input {
+    let timeout = DispatchWorkItem { [weak p] in
+      if let p, p.isRunning { p.terminate() }
+    }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 90, execute: timeout)
+    defer { timeout.cancel() }
+    if let stdin {
       try pipe.fileHandleForReading.close()
       defer { try? pipe.fileHandleForWriting.close() }
-      try pipe.fileHandleForWriting.write(contentsOf: input.base64EncodedData())
+      try pipe.fileHandleForWriting.write(contentsOf: stdin)
     }
     let result = out.fileHandleForReading.readDataToEndOfFile()
     p.waitUntilExit()
