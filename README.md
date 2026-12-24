@@ -4,6 +4,8 @@ A native macOS menu bar client for personal Bitwarden accounts, built with
 [Blood](https://github.com/anomalyco/blood) and [Rune](https://github.com/anomalyco/rune).
 It connects directly to Bitwarden US or EU without the Bitwarden CLI.
 
+[Download for Apple silicon](https://github.com/mohammadhprp/vault/releases/latest/download/vault.dmg) · [Release notes](https://github.com/mohammadhprp/vault/releases)
+
 <p align="center">
   <a href="assets/menu.png"><img src="assets/menu.png" width="29.5%" alt="Menu bar quick access showing favorites and copy actions"></a>
   <a href="assets/desktop.png"><img src="assets/desktop.png" width="68.5%" alt="Desktop vault showing item filters and a sample GitHub login with a verification code"></a>
@@ -12,6 +14,11 @@ It connects directly to Bitwarden US or EU without the Bitwarden CLI.
 **Experimental and unaudited.** Use a disposable account. The app can change
 remote records. Live testing has reached new-device verification; full sign-in,
 sync and writes still need end-to-end testing.
+
+Open the disk image and drag **vault.app** to **Applications**. Requires
+macOS 15 or later. This build is ad hoc signed and unnotarized, so macOS may
+block it. The packaged app checks GitHub Releases on startup and asks before
+installing a verified update. Right-click the menu bar icon to check manually.
 
 ## Build and run
 
@@ -34,13 +41,18 @@ enter the latest code in the verification screen. Closing the main window
 leaves vault in the menu bar, without a Dock icon.
 
 - Click the menu bar icon to search, filter favorites, copy fields or add an item.
+- Browse My folders, filter by category, and assign items to existing Bitwarden
+  folders. Use Bitwarden to create, rename or delete folders.
 - Manage logins, notes, cards, identities and SSH key items in the main window.
 - Generate passwords and calculate TOTP codes locally from a stored secret.
 - In the main window, use ⌘F to search, ⌘R to sync and ⌘L to lock.
-  Locking requires a fresh sign-in.
+- Unlock with the master password while the saved session is valid. In
+  Settings you can enable a 6–12 digit PIN until you quit. After five PIN
+  attempts, use your master password. Unlocking requires a network connection.
+- Choose **Sign out** to remove the saved session from this Mac.
 
 Organization items, reprompt-protected records, browser autofill, passkeys,
-SSH agent integration and offline unlock are outside this preview.
+SSH agent integration, Touch ID and offline unlock are outside this preview.
 
 [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)
 

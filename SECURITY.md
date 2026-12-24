@@ -11,7 +11,13 @@ ad hoc signed by default. Use a disposable account.
 
 - The app stores a device identifier in
   `~/Library/Application Support/io.github.mohammadhprp.vault/device`.
-  It does not intentionally persist access tokens or decrypted vault records.
+  Keychain stores the account email, region, key derivation settings, wrapped
+  user key and encrypted refresh token. The app does not intentionally persist
+  master passwords, access tokens or decrypted records. Signing out deletes
+  the local Keychain entry. Use Bitwarden to revoke sessions remotely.
+- An optional PIN protects an in-memory copy of the user key with Argon2id.
+  A restart removes it. A short PIN is weaker than a strong master password;
+  app-level attempt limits cannot protect against a memory dump.
 - `openwarden` handles key derivation and encryption. Authentication uses
   HTTPS and a password-derived hash. The master password remains in memory
   during verification. Secure erasure of all memory copies is unverified.
@@ -23,3 +29,11 @@ ad hoc signed by default. Use a disposable account.
 
 Sync before editing. Revision checks cannot prevent every concurrent change.
 Keep an independent backup before testing writes.
+
+## Updates
+
+The packaged app contacts GitHub at startup using a separate HTTPS client.
+It checks stable release versions, verifies the ZIP with a pinned Ed25519
+public key before extraction, and checks the bundle ID, version and code
+signature. Installation requires confirmation. The update signature is
+independent of Apple Developer ID signing and notarization.

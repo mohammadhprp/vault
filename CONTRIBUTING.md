@@ -25,3 +25,12 @@ requests, permissions, credential handling, or data written to Bitwarden.
 Use synthetic examples in screenshots, issues, and fixtures.
 
 Contributions are distributed under the project's [MIT license](LICENSE).
+
+## Release builds
+
+Maintainers run `make test package` on Apple silicon. Set `VAULT_UPDATE_KEY`
+to the private key matching `assets/update-signers`. Keep the private key
+outside the repository and back it up securely. The default local path is
+`~/.local/share/vault-release/signing`. Publish `vault.dmg`, `vault.zip`,
+both `.sha256` files and `vault.zip.sig` together under `v<Cargo version>`.
+The updater accepts stable three-part versions only.
