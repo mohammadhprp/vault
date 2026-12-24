@@ -15,8 +15,7 @@ pub fn challenge(message: [u8], providers: i32) -> i32 {
 pub fn can_submit(email: [u8], password_len: u64, step: i32, code_len: u64) -> i32 {
     let address = std.text.from_utf8_slice(email) ?? ""
     if address.is_empty() || !address.contains("@") || address.contains(" ") { return 0 }
-    if password_len == 0 { return 0 }
-    if step == 0 { return 1 }
+    if step == 0 { return if password_len > 0 { 1 } else { 0 } }
     if step >= 1 && step <= 3 && code_len >= 6 && code_len <= 8 { return 1 }
     0
 }

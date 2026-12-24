@@ -49,6 +49,7 @@ pub struct State {
     pub code: SecretInput,
     pub eu: bool,
     pub step: i32,
+    challenge: Option<std::sync::Arc<bitwarden::SignIn>>,
     pub account: Option<std::sync::Arc<Account>>,
     pub items: Vec<Item>,
     pub folders: Vec<bitwarden::Folder>,
@@ -91,6 +92,7 @@ impl State {
             code: SecretInput::empty(),
             eu: false,
             step: 0,
+            challenge: None,
             account: None,
             items: vec![],
             folders: vec![],
@@ -180,6 +182,7 @@ impl State {
         self.pending.is_some()
     }
     pub fn lock(&mut self) {
+        self.challenge = None;
         self.new_pin.clear_and_hide();
         self.confirm_pin.clear_and_hide();
         self.use_pin = self.pin.is_some();
@@ -227,12 +230,15 @@ impl State {
             };
             self.pending = None;
             match response {
-                Ok(Response::Verify(step)) => {
+                Ok(Response::Verify(step, challenge)) => {
+                    self.challenge = Some(challenge);
+                    self.password.clear_and_hide();
                     self.step = step;
                     self.code.clear_and_hide();
                     self.message = "";
                 }
                 Ok(Response::Loaded(account, items, folders)) => {
+                    self.challenge = None;
                     self.message = "";
                     self.pin_attempts = 0;
                     if self.account.is_none() {
@@ -308,7 +314,13 @@ impl State {
             return;
         }
         let email = self.email.text.trim().to_lowercase();
-        if !core::can_submit(&email, self.password.len(), self.step, self.code.len()) {
+        let code = self.code.expose_secret(|s| SecretString::from(s.trim()));
+        if !core::can_submit(
+            &email,
+            self.password.len(),
+            self.step,
+            openwarden::ExposeSecret::expose_secret(&code).len(),
+        ) {
             self.message = if self.step == 0 {
                 "Enter an email and master password."
             } else {
@@ -317,10 +329,20 @@ impl State {
             return;
         }
         let (step, eu) = (self.step, self.eu);
+        if step != 0 {
+            let Some(challenge) = self.challenge.clone() else {
+                self.lock();
+                self.message = "Sign in again to verify.";
+                return;
+            };
+            self.message = "Verifying…";
+            self.run(move || challenge.submit(step, code));
+            return;
+        }
         let password = self.password.expose_secret(|s| SecretString::from(s));
-        let code = self.code.expose_secret(|s| SecretString::from(s.trim()));
+        self.password.clear_and_hide();
         self.message = "Connecting to Bitwarden…";
-        self.run(move || bitwarden::login(email, password, eu, step, code));
+        self.run(move || bitwarden::login(email, password, eu));
     }
     pub fn sync(&mut self, change: Option<Change>) {
         if self.busy() {

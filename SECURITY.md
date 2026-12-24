@@ -19,8 +19,8 @@ ad hoc signed by default. Use a disposable account.
   A restart removes it. A short PIN is weaker than a strong master password;
   app-level attempt limits cannot protect against a memory dump.
 - `openwarden` handles key derivation and encryption. Authentication uses
-  HTTPS and a password-derived hash. The master password remains in memory
-  during verification. Secure erasure of all memory copies is unverified.
+  HTTPS and a password-derived hash. During verification vault keeps the
+  derived hash and wrapping key in memory. Secure erasure of all copies is unverified.
 - Both windows share a session. Closing the main window keeps it active.
   Lock manually with ⌘L before leaving the Mac. Idle timeout, sleep and screen
   lock also trigger locking. In-flight writes may complete after locking.

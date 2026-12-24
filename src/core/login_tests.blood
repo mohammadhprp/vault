@@ -6,6 +6,8 @@ test "device approval stays distinct from account two factor" {
     assert challenge("", 2) == 3
     assert can_submit("sample@example.invalid", 10, 1, 0) == 0
     assert can_submit("sample@example.invalid", 10, 1, 6) == 1
+    assert can_submit("sample@example.invalid", 0, 1, 6) == 1
+    assert can_submit("sample@example.invalid", 0, 0, 6) == 0
     assert otp_options(6, 30, 10) == 1
     assert otp_options(8, 0, 20) == 0
 }

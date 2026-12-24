@@ -21,7 +21,7 @@ pub struct Account {
     pub saved: Option<Saved>,
 }
 pub enum Response {
-    Verify(i32),
+    Verify(i32, std::sync::Arc<SignIn>),
     Loaded(std::sync::Arc<Account>, Vec<Item>, Vec<Folder>),
 }
 
@@ -104,23 +104,31 @@ fn kdf(pre: &Value) -> Result<Kdf> {
     )
     .map_err(|_| FORMAT)
 }
-pub fn login(
+pub struct SignIn {
+    client: Client,
     email: String,
-    password: SecretString,
     eu: bool,
-    step: i32,
-    code: SecretString,
-) -> Result<Response> {
+    pre: Value,
+    wrapping: SymmetricKey,
+    hash: SecretString,
+    id: String,
+}
+
+pub fn login(email: String, password: SecretString, eu: bool) -> Result<Response> {
     let domain = if eu { "bitwarden.eu" } else { "bitwarden.com" };
-    let api = format!("https://api.{domain}");
     let identity = format!("https://identity.{domain}");
     let client = client()?;
-    let pre: Value = client
+    let response = client
         .post(format!("{identity}/accounts/prelogin"))
         .json(&json!({"email":email}))
         .send()
-        .and_then(|r| r.error_for_status())
-        .map_err(|_| "Cannot reach Bitwarden prelogin.")?
+        .map_err(|_| "Cannot reach Bitwarden prelogin.")?;
+    if response.status().as_u16() == 429 {
+        return Err("Too many attempts. Wait before trying again.");
+    }
+    let pre: Value = response
+        .error_for_status()
+        .map_err(|_| "Bitwarden rejected prelogin.")?
         .json()
         .map_err(|_| FORMAT)?;
     let kdf = kdf(&pre)?;
@@ -129,81 +137,123 @@ pub fn login(
     let hash = master.password_hash(&password);
     drop(password);
     let id = device()?;
-    let mut form = vec![
-        ("grant_type", "password"),
-        ("username", &email),
-        ("password", hash.expose_secret()),
-        ("scope", "api offline_access"),
-        ("client_id", "desktop"),
-        ("deviceType", "7"),
-        ("deviceIdentifier", &id),
-        ("deviceName", "vault for macOS"),
-    ];
-    match step {
-        1 => form.push(("newDeviceOtp", code.expose_secret())),
-        2 | 3 => {
-            form.push(("twoFactorProvider", if step == 2 { "0" } else { "1" }));
-            form.push(("twoFactorToken", code.expose_secret()));
+    std::sync::Arc::new(SignIn {
+        client,
+        email,
+        eu,
+        pre,
+        wrapping: master.stretch(),
+        hash,
+        id,
+    })
+    .submit(0, SecretString::from(""))
+}
+
+impl SignIn {
+    fn request(&self, step: i32, code: &SecretString) -> reqwest::blocking::RequestBuilder {
+        let Self {
+            email,
+            hash,
+            client,
+            id,
+            ..
+        } = self;
+        let identity = if self.eu {
+            "https://identity.bitwarden.eu"
+        } else {
+            "https://identity.bitwarden.com"
+        };
+        let mut form = vec![
+            ("grant_type", "password"),
+            ("username", email.as_str()),
+            ("password", hash.expose_secret()),
+            ("scope", "api offline_access"),
+            ("client_id", "desktop"),
+            ("deviceType", "7"),
+            ("deviceIdentifier", id.as_str()),
+            ("deviceName", "vault for macOS"),
+        ];
+        match step {
+            1 => form.push(("newDeviceOtp", code.expose_secret())),
+            2 | 3 => {
+                form.push(("twoFactorProvider", if step == 2 { "0" } else { "1" }));
+                form.push(("twoFactorToken", code.expose_secret()));
+            }
+            _ => {}
         }
-        _ => {}
+        client
+            .post(format!("{identity}/connect/token"))
+            .header("Auth-Email", URL_SAFE_NO_PAD.encode(email))
+            .header("Device-Type", "7")
+            .form(&form)
     }
-    let response = client
-        .post(format!("{identity}/connect/token"))
-        .header("Auth-Email", URL_SAFE_NO_PAD.encode(&email))
-        .header("Device-Type", "7")
-        .form(&form)
-        .send()
-        .map_err(|_| "Cannot reach Bitwarden sign-in.")?;
-    if response.status().as_u16() == 429 {
-        return Err("Too many attempts. Wait before trying again.");
-    }
-    let success = response.status().is_success();
-    let body: Value = response.json().map_err(|_| FORMAT)?;
-    if !success {
-        let next = challenge(&body);
-        if next == 4 {
-            return Err("This account requires an unsupported authentication method.");
+    pub fn submit(self: std::sync::Arc<Self>, step: i32, code: SecretString) -> Result<Response> {
+        let Self {
+            client,
+            email,
+            eu,
+            pre,
+            wrapping,
+            hash,
+            id,
+        } = self.as_ref();
+        let domain = if *eu { "bitwarden.eu" } else { "bitwarden.com" };
+        let api = format!("https://api.{domain}");
+        let response = self
+            .request(step, &code)
+            .send()
+            .map_err(|_| "Cannot reach Bitwarden sign-in.")?;
+        if response.status().as_u16() == 429 {
+            return Err("Too many attempts. Wait before trying again.");
         }
-        if next == 3 && step != 3 {
-            client.post(format!("{api}/two-factor/send-email-login"))
+        let success = response.status().is_success();
+        let body: Value = response.json().map_err(|_| FORMAT)?;
+        if !success {
+            let next = challenge(&body);
+            if next == 4 {
+                return Err("This account requires an unsupported authentication method.");
+            }
+            if next == 3 && step != 3 {
+                client.post(format!("{api}/two-factor/send-email-login"))
                 .json(&json!({"email":email,"masterPasswordHash":hash.expose_secret(),"deviceIdentifier":id}))
                 .send().and_then(|r|r.error_for_status()).map_err(|_|"Could not request an email code.")?;
+            }
+            if next > 0 && step != next {
+                return Ok(Response::Verify(next, self));
+            }
+            return Err(if step == 0 {
+                "Sign-in failed. Check your region, email and password."
+            } else {
+                "Code rejected or expired. Try again."
+            });
         }
-        if next > 0 {
-            return Ok(Response::Verify(next));
-        }
-        return Err(if step == 0 {
-            "Sign-in failed. Check your region, email and password."
-        } else {
-            "Code rejected or expired. Try again."
-        });
-    }
-    let wrapped = body
-        .pointer("/UserDecryptionOptions/MasterPasswordUnlock/MasterKeyWrappedUserKey")
-        .or_else(|| {
-            body.pointer("/userDecryptionOptions/masterPasswordUnlock/masterKeyWrappedUserKey")
+        let wrapped = body
+            .pointer("/UserDecryptionOptions/MasterPasswordUnlock/MasterKeyWrappedUserKey")
+            .or_else(|| {
+                body.pointer("/userDecryptionOptions/masterPasswordUnlock/masterKeyWrappedUserKey")
+            })
+            .or_else(|| body.get("Key"))
+            .or_else(|| body.get("key"))
+            .and_then(Value::as_str)
+            .ok_or(FORMAT)?;
+        let key = wrapped
+            .parse::<EncString>()
+            .and_then(|v| v.decrypt_key(wrapping))
+            .map_err(|_| CRYPTO)?;
+        let token = SecretString::from(body["access_token"].as_str().ok_or(FORMAT)?);
+        let saved = body["refresh_token"]
+            .as_str()
+            .map(|refresh| Saved::new(email, *eu, pre, wrapped, refresh, &key))
+            .transpose()?;
+        std::sync::Arc::new(Account {
+            saved,
+            client: client.clone(),
+            api,
+            key,
+            token,
         })
-        .or_else(|| body.get("Key"))
-        .or_else(|| body.get("key"))
-        .and_then(Value::as_str)
-        .ok_or(FORMAT)?;
-    let key = wrapped
-        .parse::<EncString>()
-        .and_then(|v| v.decrypt_key(&master.stretch()))
-        .map_err(|_| CRYPTO)?;
-    let token = SecretString::from(body["access_token"].as_str().ok_or(FORMAT)?);
-    let saved = body["refresh_token"]
-        .as_str()
-        .map(|refresh| Saved::new(&email, eu, &pre, wrapped, refresh, &key))
-        .transpose()?;
-    std::sync::Arc::new(Account {
-        saved,
-        client,
-        api,
-        key,
-        token,
-    })
-    .sync()
+        .sync()
+    }
 }
 
 #[test]
@@ -213,4 +263,33 @@ fn challenges() {
         1
     );
     assert_eq!(challenge(&json!({"TwoFactorProviders2":{"0":null}})), 2);
+}
+
+#[test]
+fn verification_reuses_device_and_submits_to_token_endpoint() {
+    let attempt = SignIn {
+        client: client().unwrap(),
+        email: "demo@example.invalid".into(),
+        eu: false,
+        pre: Value::Null,
+        wrapping: SymmetricKey::generate().unwrap(),
+        hash: SecretString::from("synthetic"),
+        id: "sample-device".into(),
+    };
+    for step in [0, 1, 2, 3] {
+        let request = attempt
+            .request(step, &SecretString::from("012345"))
+            .build()
+            .unwrap();
+        assert_eq!(request.url().path(), "/connect/token");
+        assert!(request.headers().contains_key("auth-email"));
+        let body = request.body().unwrap().as_bytes().unwrap();
+        let form: std::collections::HashMap<_, _> = url::form_urlencoded::parse(body).collect();
+        assert_eq!(form["deviceIdentifier"], "sample-device");
+        assert_eq!(form.contains_key("newDeviceOtp"), step == 1);
+        assert_eq!(form.contains_key("twoFactorToken"), step >= 2);
+        if step == 1 {
+            assert_eq!(form["newDeviceOtp"], "012345")
+        }
+    }
 }
