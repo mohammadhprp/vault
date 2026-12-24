@@ -103,6 +103,14 @@ final class Vault: ObservableObject {
         self.busy = false
         switch result {
         case .success(let value): done(value)
+        case .failure(Failure.verification):
+          self.message =
+            "Bitwarden requires extra verification. Complete sign-in through Terminal below."
+        case .failure(Failure.credentials):
+          self.message =
+            "Bitwarden rejected the credentials. Check the email, password and server region."
+        case .failure(Failure.connection):
+          self.message = "Couldn’t reach the Bitwarden server. Check your connection."
         case .failure: self.message = failure
         }
       }

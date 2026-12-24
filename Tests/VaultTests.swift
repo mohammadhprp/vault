@@ -3,6 +3,8 @@ import Foundation
 @main
 struct VaultTests {
   static func main() throws {
+    assert(Failure.classify(Data("Two-step login required".utf8)) == .verification)
+    assert(Failure.classify(Data("Invalid master password".utf8)) == .credentials)
     let fixture = """
         {"type":1,"id":"00000000-0000-4000-8000-000000000001","reprompt":0,"revisionDate":"2026-01-01",
        "name":"Example Mail","favorite":true,"organizationId":null,"deletedDate":null,

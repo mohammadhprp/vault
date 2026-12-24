@@ -1,6 +1,27 @@
 import Foundation
 
-enum Failure: Error { case command, format }
+enum Failure: Error {
+  case command, format, verification, credentials, connection
+
+  static func classify(_ data: Data) -> Failure {
+    let message = String(decoding: data.prefix(8192), as: UTF8.self).lowercased()
+    if ["two-step", "two-factor", "2fa", "verification", "new device", "captcha", "two factor"]
+      .contains(where: message.contains)
+    {
+      return .verification
+    }
+    if message.contains("invalid master password") || message.contains("username or password")
+      || message.contains("incorrect password")
+    {
+      return .credentials
+    }
+    if ["enotfound", "econnrefused", "etimedout", "fetch failed"].contains(where: message.contains)
+    {
+      return .connection
+    }
+    return .command
+  }
+}
 
 // Only this serial worker accesses the dedicated CLI profile.
 enum BW {
@@ -53,9 +74,13 @@ enum BW {
     if !session.isEmpty { env["BW_SESSION"] = session }
     p.environment = env
     p.standardOutput = out
-    p.standardError = FileHandle.nullDevice
+    // Keep diagnostics off disk and out of logs. Only return fixed error categories.
+    let errors = Pipe()
+    p.standardError = errors
     p.standardInput = stdin == nil ? FileHandle.nullDevice : pipe.fileHandleForReading
     try p.run()
+    let diagnostics = DiagnosticReader(errors)
+    OperationQueue().addOperation(diagnostics)
     let timeout = DispatchWorkItem { [weak p] in
       if let p, p.isRunning { p.terminate() }
     }
@@ -68,7 +93,11 @@ enum BW {
     }
     let result = out.fileHandleForReading.readDataToEndOfFile()
     p.waitUntilExit()
-    guard p.terminationStatus == 0 else { throw Failure.command }
+    diagnostics.waitUntilFinished()
+    guard p.terminationStatus == 0 else {
+      if diagnostics.failure != .command { throw diagnostics.failure }
+      throw Failure.classify(result)
+    }
     return result
   }
 
@@ -76,5 +105,14 @@ enum BW {
     guard let s = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .newlines), !s.isEmpty
     else { throw Failure.format }
     return s
+  }
+}
+
+private final class DiagnosticReader: Operation, @unchecked Sendable {
+  private let pipe: Pipe
+  private(set) var failure = Failure.command
+  init(_ pipe: Pipe) { self.pipe = pipe }
+  override func main() {
+    failure = Failure.classify(pipe.fileHandleForReading.readDataToEndOfFile())
   }
 }
