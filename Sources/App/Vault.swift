@@ -13,6 +13,7 @@ private final class Session {
 final class Vault: ObservableObject {
   private var sessionState = Session()
   @Published var open = false
+  @Published var signedIn: Bool?
   @Published var busy = false
   @Published var message = ""
   @Published var items: [Item] = []
@@ -107,11 +108,26 @@ final class Vault: ObservableObject {
       }
     }
   }
+  func checkProfile() {
+    guard !open, !busy else { return }
+    last = ProcessInfo.processInfo.systemUptime
+    perform("Can’t start Bitwarden. Check /opt/homebrew/bin/bw and its Node installation.") { _ in
+      try BW.signedIn()
+    } done: {
+      self.signedIn = $0
+    }
+  }
+
   func unlock(_ password: String, email: String) {
     last = ProcessInfo.processInfo.systemUptime
-    perform("Couldn’t sign in. Check your password, or use Terminal for two-step login.") { _ in
+    let failure =
+      email.isEmpty
+      ? "Unlock failed. Check your master password or refresh the account status."
+      : "Sign-in failed. Check your account and server. For two-step or new-device verification, sign in through Terminal below."
+    perform(failure) { _ in
       try BW.authenticate(email: email, password: password)
     } done: { session in
+      self.signedIn = true
       self.key = session
       self.open = true
       self.reload()
@@ -177,6 +193,7 @@ final class Vault: ObservableObject {
     perform("Couldn’t sign out. The vault is locked.") { _ in
       _ = try BW.run(["logout"])
     } done: { _ in
+      self.signedIn = false
       self.message = "Signed out"
     }
   }

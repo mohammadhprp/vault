@@ -44,6 +44,8 @@ struct VaultTests {
 
     let profile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: profile) }
+    let firstLaunch = try BW.signedIn(directory: profile)
+    assert(!firstLaunch)
     let generated = try BW.text(
       BW.run(["generate", "-ulns", "--length", "24"], directory: profile))
     assert(generated.count == 24)

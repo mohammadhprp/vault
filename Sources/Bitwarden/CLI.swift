@@ -8,6 +8,18 @@ enum BW {
   static let directory = FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent("Library/Application Support/Vault/Bitwarden")
 
+  static func signedIn(directory: URL = BW.directory) throws -> Bool {
+    let data = try run(["status"], directory: directory)
+    guard let status = try JSONSerialization.jsonObject(with: data) as? JSON else {
+      throw Failure.format
+    }
+    switch status["status"] as? String {
+    case "unauthenticated": return false
+    case "locked", "unlocked": return true
+    default: throw Failure.format
+    }
+  }
+
   static func authenticate(email: String, password: String, directory: URL = BW.directory) throws
     -> String
   {
