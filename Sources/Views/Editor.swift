@@ -4,8 +4,6 @@ struct Editor: View {
   @EnvironmentObject var model: Vault
   @ViewState var item: Item
   @ViewState private var reveal = false
-  @ViewState private var length = 24
-  @ViewState private var phrase = false
 
   func field(_ key: String) -> Binding<String> {
     Binding(
@@ -44,18 +42,8 @@ struct Editor: View {
                 fields["uris"] = uris
                 item.data["login"] = fields
               }))
-          Toggle("Generate a passphrase", isOn: $phrase)
-          if !phrase { Stepper("Length: \(length)", value: $length, in: 14...100) }
-          Button("Generate and replace password") {
-            let args =
-              phrase
-              ? ["-p", "--words", "6", "-c", "--includeNumber"]
-              : ["-ulns", "--length", String(length)]
-            model.perform("Generator unavailable.") { _ in
-              try BW.text(BW.run(["generate"] + args))
-            } done: {
-              field("password").wrappedValue = $0
-            }
+          DisclosureGroup("Password generator") {
+            Generator { field("password").wrappedValue = $0 }
           }
         }
         Text("Notes")
