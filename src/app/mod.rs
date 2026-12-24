@@ -2,10 +2,10 @@ mod editor;
 mod icons;
 mod popup;
 mod state;
-mod theme;
-mod ui;
 #[cfg(test)]
 mod tests;
+mod theme;
+mod ui;
 use crate::core;
 use rune::{App, AppSpec, Key, KeyEvent, Tx};
 use state::State;
@@ -55,7 +55,14 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 pub fn run() {
     let mut app = App::new(AppSpec {
         #[cfg(debug_assertions)]
-        scenes: &[("sample", sample), ("verification", |s| s.step = 1)],
+        scenes: &[
+            ("sample", sample),
+            ("verification", |s| s.step = 1),
+            ("filled", |s| {
+                s.email = rune::TextEdit::new("alex@example.invalid");
+                s.password = rune::SecretInput::new("example only");
+            }),
+        ],
         on_key: Some(key),
         ..AppSpec::new("vault", (1080., 710.), State::new, ui::view)
     })

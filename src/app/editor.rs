@@ -94,7 +94,12 @@ pub fn view(e: &Editor, t: &Theme) -> El {
         } else {
             32.
         };
-        list = list.child(t.meta(key)).child(t.field(input).h(height));
+        let control = if height > 32. {
+            t.input_box(input).h(height).py(8.)
+        } else {
+            t.field(input)
+        };
+        list = list.child(t.meta(key)).child(control);
         if key == "password" {
             list = list.child(
                 t.button("generate", "Generate new password", false, move |s| {

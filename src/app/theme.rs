@@ -1,5 +1,5 @@
 use super::State;
-use rune::{row, text, Color, El, TextStyle};
+use rune::{Color, El, TextStyle, row, text};
 pub struct Theme {
     pub bg: Color,
     pub side: Color,
@@ -53,6 +53,9 @@ impl Theme {
             .truncate()
     }
     pub fn field(&self, child: El) -> El {
+        self.input_box(child.single_line().align_y(rune::Align::Center))
+    }
+    pub fn input_box(&self, child: El) -> El {
         child
             .h(32.)
             .w_full()
