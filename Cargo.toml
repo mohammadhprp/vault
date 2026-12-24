@@ -15,6 +15,7 @@ uuid = { version = "1", features = ["v4"] }
 rand = "0.9"
 zeroize = "1"
 security-framework = "3.7"
+tempfile = "3"
 totp-rs = { version = "5", features = ["steam", "zeroize"] }
 url = "2"
 arboard = { version = "3", default-features = false }

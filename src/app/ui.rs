@@ -31,9 +31,36 @@ pub(super) fn status(s: &State, t: &Theme) -> El {
 }
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let t = Theme::new(cx.system_dark());
-    let root = col().w_full().h_full().fill(t.bg);
+    let mut root = col().w_full().h_full().fill(t.bg);
+    if let Some(message) = s.updates.banner() {
+        let mut banner = row()
+            .h(46.)
+            .px(16.)
+            .items_center()
+            .gap(8.)
+            .fill(t.selected)
+            .child(t.label(&message))
+            .child(space());
+        if s.updates.ready.is_some() {
+            if s.busy() || s.editor.is_some() || s.step != 0 {
+                banner = banner.child(t.meta("Finish your current task to install."));
+            } else {
+                banner = banner.child(t.button("install", "Install and restart", true, |s| {
+                    if !s.busy() && s.editor.is_none() && s.step == 0 {
+                        s.lock();
+                        s.updates.install()
+                    }
+                }));
+            }
+        }
+        root = root.child(
+            banner.child(t.button("dismiss-update", "Dismiss", false, |s| s.updates.dismiss())),
+        );
+    }
     if s.account.is_none() && s.items.is_empty() {
-        return root.center().fill(t.side).child(login(s, &t));
+        return root
+            .fill(t.side)
+            .child(col().grow(1.).center().child(login(s, &t)));
     }
     let mut body = row().grow(1.).min_h(0.).w_full();
     body = body
@@ -586,7 +613,18 @@ pub(super) fn tools(s: &State, t: &Theme, page: i32, popup: bool) -> El {
         pane = pane
             .child(t.button("sync", "Sync now", false, |s| s.sync(None)))
             .child(t.button("logout", "Sign out", false, State::sign_out))
-            .child(t.meta("vault 0.1.0   ·   Blood + Rune"));
+            .child(t.button("updates", "Check for updates", false, |s| {
+                s.updates.check(true);
+                if let Some(main) = &s.main {
+                    main.open();
+                    main.focus()
+                }
+            }))
+            .child(t.meta(concat!(
+                "vault ",
+                env!("CARGO_PKG_VERSION"),
+                "   ·   Blood + Rune"
+            )));
     }
     if popup {
         pane

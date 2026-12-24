@@ -36,6 +36,7 @@ impl Drop for Copy {
 }
 
 pub struct State {
+    pub updates: crate::update::Updates,
     pub logo: Pixels,
     pub email: TextEdit,
     pub password: SecretInput,
@@ -77,6 +78,7 @@ impl State {
     pub fn new() -> Self {
         let pic = TrayIcon::from_png_resized(super::LOGO, 320).unwrap();
         Self {
+            updates: Default::default(),
             logo: Pixels::from_rgba(pic.width, pic.height, pic.rgba),
             email: TextEdit::new(""),
             password: SecretInput::empty(),
@@ -116,6 +118,7 @@ impl State {
     pub fn startup() -> Self {
         let mut s = Self::new();
         if !std::env::args().skip(1).any(|a| a.starts_with("--")) {
+            s.updates.check(false);
             match bitwarden::Saved::load() {
                 Ok(Some(saved)) => {
                     s.eu = saved.eu();
@@ -200,6 +203,7 @@ impl State {
         self.last = now();
     }
     pub fn tick(&mut self) {
+        self.updates.poll();
         let time = now();
         if time < self.last || core::expired(time - self.last, self.minutes) {
             self.lock();

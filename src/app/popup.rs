@@ -131,6 +131,7 @@ pub fn install(app: &mut App<State>) -> Option<Arc<Mutex<Option<Tray>>>> {
         .menu(vec![
             TrayItem::action("open", "Open vault"),
             TrayItem::action("lock", "Lock vault"),
+            TrayItem::action("updates", "Check for Updates…"),
             TrayItem::Separator,
             TrayItem::action("quit", "Quit vault"),
         ]);
@@ -165,6 +166,11 @@ pub fn install(app: &mut App<State>) -> Option<Arc<Mutex<Option<Tray>>>> {
                 main.focus()
             }
             "lock" => main.update(|s, _| s.lock()),
+            "updates" => {
+                main.update(|s, _| s.updates.check(true));
+                main.open();
+                main.focus();
+            }
             "quit" => main.update(|s, tx| {
                 s.lock();
                 tx.quit()
