@@ -2,6 +2,7 @@
 .blood/
 .build/
 /target/
+/dist/
 .test-profile/
 *.app/
 *.a
