@@ -37,5 +37,6 @@ struct Locked: View {
         .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
       }.font(.callout)
     }.frame(width: 340).controlSize(.large).textFieldStyle(.roundedBorder)
+      .onDisappear { password = "" }
   }
 }

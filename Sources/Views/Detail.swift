@@ -3,6 +3,7 @@ import SwiftUI
 struct Detail: View {
   @EnvironmentObject var model: Vault
   let item: Item
+  var compact = false
   @ViewState private var reveal = false
   @ViewState private var confirm = false
 
@@ -28,10 +29,10 @@ struct Detail: View {
           Button("Restore item") { model.mutate(item, "restore") }
         } else {
           HStack {
-            Button("Edit") { model.draft = item }
+            if !compact { Button("Edit") { model.draft = item } }
             Button(reveal ? "Hide secrets" : "Show secrets") { reveal.toggle() }
             Spacer()
-            Button("Move to Trash", role: .destructive) { confirm = true }
+            if !compact { Button("Move to Trash", role: .destructive) { confirm = true } }
           }
           if item.otp {
             Button("Copy verification code", systemImage: "timer") { model.otp(item) }
