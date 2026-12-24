@@ -106,13 +106,18 @@ pub fn run() {
 fn sample(s: &mut State) {
     use crate::bitwarden::Item;
     for (kind, name, user) in [
-        (1, "Atlas", "alex@example.invalid"),
-        (1, "Paper Plane", "alex"),
-        (3, "Travel card", ""),
-        (5, "Development server", ""),
-        (2, "Recovery notes", ""),
-        (4, "Personal identity", ""),
-        (1, "Canvas", "alex@example.invalid"),
+        (1, "GitHub", "alex-example"),
+        (1, "Linear", "alex@studio.example"),
+        (3, "Travel Visa", ""),
+        (5, "Build server", ""),
+        (2, "Home Wi-Fi", ""),
+        (4, "Alex Morgan", ""),
+        (1, "Figma", "alex@studio.example"),
+        (1, "iCloud", "alex@example.com"),
+        (1, "Notion", "alex@studio.example"),
+        (1, "Proton Mail", "alex@example.com"),
+        (3, "Studio Mastercard", ""),
+        (2, "Travel checklist", ""),
     ] {
         let mut fields = std::collections::BTreeMap::new();
         fields.insert("name".into(), openwarden::SecretString::from(name));
@@ -120,7 +125,17 @@ fn sample(s: &mut State) {
             for (k, v) in [
                 ("username", user),
                 ("password", "example only"),
-                ("uri", "https://example.invalid"),
+                (
+                    "uri",
+                    match name {
+                        "GitHub" => "https://github.com/login",
+                        "Linear" => "https://linear.app/login",
+                        "Figma" => "https://www.figma.com/login",
+                        "iCloud" => "https://www.icloud.com",
+                        "Notion" => "https://www.notion.so/login",
+                        _ => "https://mail.proton.me",
+                    },
+                ),
                 ("totp", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"),
             ] {
                 fields.insert(k.into(), openwarden::SecretString::from(v));
