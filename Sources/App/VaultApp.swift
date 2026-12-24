@@ -46,6 +46,9 @@ struct VaultApp: App {
 }
 
 final class Lifecycle: NSObject, NSApplicationDelegate {
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    NSApp.applicationIconImage = VaultLogo.artwork
+  }
   private weak var vault: Vault?
   func observe(_ model: Vault) {
     guard vault == nil else { return }
