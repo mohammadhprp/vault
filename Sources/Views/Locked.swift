@@ -7,7 +7,7 @@ struct Locked: View {
   @ViewState private var login = false
   var body: some View {
     VStack(spacing: 16) {
-      Image(systemName: "lock.shield.fill").font(.system(size: 56)).foregroundStyle(.tint)
+      Image("logo").resizable().scaledToFit().frame(width: 108, height: 108).accessibilityHidden(true)
       Text("Vault").font(.largeTitle.bold())
       Text("Your personal Bitwarden vault").foregroundStyle(.secondary)
       Picker("", selection: $login) {

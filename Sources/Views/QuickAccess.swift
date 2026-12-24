@@ -12,7 +12,7 @@ struct QuickAccess: View {
   var body: some View {
     VStack(spacing: 0) {
       HStack {
-        Image(systemName: "lock.shield.fill").font(.title2).foregroundStyle(.tint)
+        Image("logo").resizable().scaledToFit().frame(width: 36, height: 36).accessibilityHidden(true)
         Text("Vault").font(.title3.bold())
         Spacer()
         if model.busy { ProgressView().controlSize(.small) }
