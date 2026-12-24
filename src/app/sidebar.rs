@@ -57,14 +57,7 @@ pub fn view(s: &State, t: &Theme) -> El {
         .px(6.)
         .items_center()
         .gap(10.)
-        .child(
-            row()
-                .size(34., 34.)
-                .radius(10.)
-                .center()
-                .fill(t.blue)
-                .child(icon(&icons::VAULT, 22.).color(rune::Color::WHITE)),
-        )
+        .child(super::ui::logo(s, 42.))
         .child(
             col()
                 .gap(2.)
