@@ -44,13 +44,18 @@ pub struct State {
     pub step: i32,
     pub account: Option<std::sync::Arc<Account>>,
     pub items: Vec<Item>,
+    pub folders: Vec<bitwarden::Folder>,
+    // None includes every folder. An empty ID selects unfiled items.
+    pub folder: Option<String>,
+    pub folders_hidden: bool,
     pub query: TextEdit,
     pub filter: i32,
     pub selected: Option<usize>,
     pub popup: super::popup::Panel,
     pub main: Option<rune::AppHandle<State>>,
     pub page: i32,
-    pub reveal: bool,
+    pub reveal: Option<String>,
+    pub categories_hidden: bool,
     pub confirm: bool,
     pub message: &'static str,
     pub minutes: u64,
@@ -74,13 +79,17 @@ impl State {
             step: 0,
             account: None,
             items: vec![],
+            folders: vec![],
+            folder: None,
+            folders_hidden: false,
             query: TextEdit::new(""),
             filter: 0,
             selected: None,
             popup: super::popup::Panel::default(),
             main: None,
             page: 0,
-            reveal: false,
+            reveal: None,
+            categories_hidden: false,
             confirm: false,
             message: "",
             minutes: 5,
@@ -106,6 +115,8 @@ impl State {
         self.pending = None;
         self.account = None;
         self.items.clear();
+        self.folders.clear();
+        self.folder = None;
         self.editor = None;
         self.copy = None;
         self.password.clear_and_hide();
@@ -148,7 +159,15 @@ impl State {
                     self.code.clear_and_hide();
                     self.message = "";
                 }
-                Ok(Response::Loaded(account, items)) => {
+                Ok(Response::Loaded(account, items, folders)) => {
+                    if self
+                        .folder
+                        .as_ref()
+                        .is_some_and(|id| !folders.iter().any(|f| &f.id == id))
+                    {
+                        self.folder = None
+                    }
+                    self.folders = folders;
                     self.popup = Default::default();
                     self.account = Some(account);
                     self.items = items;
@@ -211,15 +230,25 @@ impl State {
         });
     }
     pub fn results(&self) -> Vec<usize> {
-        self.search(&self.query.text, self.filter)
+        self.search(&self.query.text, self.filter, self.folder.as_deref())
     }
-    pub fn search(&self, query: &str, filter: i32) -> Vec<usize> {
+    pub fn folder_name(&self, id: &str) -> &str {
+        self.folders
+            .iter()
+            .find(|f| f.id == id)
+            .map_or("Unknown folder", |f| f.name())
+    }
+    pub fn search(&self, query: &str, filter: i32, folder: Option<&str>) -> Vec<usize> {
         let q = query.to_lowercase();
         let mut rows: Vec<_> = self
             .items
             .iter()
             .enumerate()
             .filter_map(|(i, item)| {
+                if folder.is_some_and(|id| item.raw["folderId"].as_str().unwrap_or_default() != id)
+                {
+                    return None;
+                }
                 let score = item.rank(&q, filter);
                 (score > 0).then(|| (-score, item.get("name").to_lowercase(), i))
             })
@@ -229,7 +258,7 @@ impl State {
     }
     pub fn select(&mut self, id: Option<usize>) {
         self.selected = id;
-        self.reveal = false;
+        self.reveal = None;
         self.confirm = false
     }
     pub fn generate(&mut self) {

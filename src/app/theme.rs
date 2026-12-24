@@ -9,6 +9,7 @@ pub struct Theme {
     pub ink: Color,
     pub muted: Color,
     pub blue: Color,
+    pub accent: Color,
     pub selected: Color,
     pub hover: Color,
     pub success: Color,
@@ -27,6 +28,7 @@ impl Theme {
             ink: c(0x18181b, 0xf4f4f5),
             muted: c(0x62626b, 0xa1a1aa),
             blue: c(0x304ffe, 0x536dfe),
+            accent: c(0x304ffe, 0xa2b4ff),
             selected: c(0xe8ecff, 0x293359),
             hover: c(0xebebef, 0x303036),
             success: c(0x15803d, 0x4ade80),
@@ -65,6 +67,51 @@ impl Theme {
             .border(1., self.border)
             .min_w(0.)
             .color(self.ink)
+    }
+    pub fn icon_button(
+        &self,
+        key: &str,
+        label: &str,
+        glyph: &'static rune::Icon,
+        action: impl Fn(&mut State) + 'static,
+    ) -> El {
+        row()
+            .key(key.to_owned())
+            .label(label.to_owned())
+            .role("button")
+            .focusable(true)
+            .size(30., 30.)
+            .center()
+            .radius(8.)
+            .hover_fill(self.hover)
+            .child(rune::icon(glyph, 17.).color(self.muted))
+            .on_press(move |s: &mut State| {
+                s.touch();
+                action(s)
+            })
+    }
+    pub fn search(&self, input: El, shortcut: bool) -> El {
+        let mut field = row()
+            .items_center()
+            .h(32.)
+            .gap(6.)
+            .px(10.)
+            .fill(self.input)
+            .radius(8.)
+            .child(rune::icon(&super::icons::SEARCH, 15.).color(self.muted))
+            .child(
+                input
+                    .single_line()
+                    .align_y(rune::Align::Center)
+                    .h(32.)
+                    .min_w(0.)
+                    .grow(1.)
+                    .color(self.ink),
+            );
+        if shortcut {
+            field = field.child(self.meta("⌘F"))
+        }
+        field
     }
     pub fn button(
         &self,

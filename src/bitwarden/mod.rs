@@ -1,7 +1,7 @@
 mod items;
 use crate::core;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-pub use items::{Change, Item};
+pub use items::{Change, Folder, Item};
 use openwarden::{EncString, ExposeSecret, Kdf, KdfPolicy, MasterKey, SecretString, SymmetricKey};
 use reqwest::blocking::Client;
 use serde_json::{Value, json};
@@ -19,7 +19,7 @@ pub struct Account {
 }
 pub enum Response {
     Verify(i32),
-    Loaded(std::sync::Arc<Account>, Vec<Item>),
+    Loaded(std::sync::Arc<Account>, Vec<Item>, Vec<Folder>),
 }
 
 pub fn support() -> PathBuf {

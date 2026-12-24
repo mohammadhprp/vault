@@ -1,4 +1,4 @@
-use super::{State, editor, state::now, theme::Theme};
+use super::{State, editor, icons, state::now, theme::Theme};
 use crate::{bitwarden::Change, core, otp};
 use rune::{
     Color, Cx, El, ScrollSpec, TextEdit, TextStyle, col, el, row, secret_input, text, text_input,
@@ -39,12 +39,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     let mut body = row().grow(1.).min_h(0.).w_full();
     body = body
-        .child(sidebar(s, &t))
+        .child(super::sidebar::view(s, &t))
         .child(el().w(1.).h_full().fill(t.border));
     if let Some(e) = &s.editor
         && !s.popup.editing
     {
-        body = body.child(editor::view(e, &t))
+        body = body.child(editor::view(e, &t, s))
     } else if s.page != 0 {
         body = body.child(tools(s, &t, s.page, false))
     } else {
@@ -165,87 +165,31 @@ pub(super) fn login(s: &State, t: &Theme) -> El {
     panel
 }
 
-fn sidebar(s: &State, t: &Theme) -> El {
-    let mut side = col()
-        .w(220.)
-        .h_full()
-        .padding(12.)
-        .gap(4.)
-        .fill(t.side)
-        .child(
-            row()
-                .items_center()
-                .gap(8.)
-                .h(52.)
-                .child(logo(s, 38.))
-                .child(text("vault").font(TextStyle::new(15., 600.)).color(t.ink)),
-        );
-    for i in [0, 6, 7, 1, 2, 3, 4, 5, 8] {
-        if i == 1 {
-            side = side.child(row().padding(8.).child(t.meta("Types")))
-        }
-        let count = s.items.iter().filter(|item| item.rank("", i) > 0).count();
-        let active = s.page == 0 && s.filter == i;
-        side = side.child(
-            row()
-                .key(format!("filter-{i}"))
-                .h(32.)
-                .px(10.)
-                .gap(8.)
-                .items_center()
-                .radius(8.)
-                .fill(if active { t.selected } else { t.side })
-                .hover_fill(t.hover)
-                .child(
-                    rune::icon(super::icons::TYPES[i as usize], 16.).color(if active {
-                        t.blue
-                    } else {
-                        t.muted
-                    }),
-                )
-                .child(t.label(TYPES[i as usize]).grow(1.))
-                .child(t.meta(&count.to_string()))
-                .on_press(move |s: &mut State| {
-                    s.touch();
-                    s.page = 0;
-                    s.filter = i;
-                    s.query = TextEdit::new("");
-                    s.select(None)
-                }),
-        );
-    }
-    side.child(space())
-        .child(t.button("tools", "Password generator", false, |s| s.page = 1))
-        .child(t.button("settings", "Settings", false, |s| s.page = 2))
-        .child(
-            row()
-                .gap(8.)
-                .child(t.button("sync", "Sync", false, |s| s.sync(None)))
-                .child(t.button("lock", "Lock  ⌘L", false, State::lock)),
-        )
-}
-
 fn list(s: &State, t: &Theme) -> El {
     let mut panel = col().h_full().gap(8.).padding(12.);
     panel = panel.w(300.);
-    let heading = TYPES[s.filter as usize];
+    let heading = s
+        .folder
+        .as_deref()
+        .map_or(TYPES[s.filter as usize], |id| s.folder_name(id));
     let action = t.button("new", "+ New", true, |s| s.page = 3);
     panel = panel
         .child(
             row()
                 .items_center()
                 .h(40.)
-                .child(t.title(heading))
+                .child(t.title(heading).min_w(0.).grow(1.))
                 .child(space())
                 .child(action),
         )
         .child(
-            t.field(
+            t.search(
                 text_input(&s.query, TextStyle::new(13., 400.))
                     .key("search")
                     .label("Search vault")
-                    .placeholder("Search vault                         ⌘F", t.muted)
+                    .placeholder("Search vault", t.muted)
                     .on_edit(|s: &mut State| &mut s.query),
+                true,
             ),
         );
 
@@ -277,17 +221,7 @@ fn list(s: &State, t: &Theme) -> El {
                 t.bg
             })
             .hover_fill(t.hover)
-            .child(
-                row()
-                    .size(32., 32.)
-                    .center()
-                    .fill(t.selected)
-                    .radius(8.)
-                    .child(
-                        t.label(&name.chars().take(1).collect::<String>().to_uppercase())
-                            .color(t.blue),
-                    ),
-            )
+            .child(icons::badge(item, 34.))
             .child(
                 col()
                     .grow(1.)
@@ -306,7 +240,7 @@ fn list(s: &State, t: &Theme) -> El {
                 s.select(Some(i))
             });
         if item.favorite {
-            line = line.child(text("★").color(t.warning))
+            line = line.child(rune::icon(&icons::STAR, 15.).color(t.warning))
         }
 
         rows = rows.child(line)
@@ -333,80 +267,176 @@ fn detail(s: &State, t: &Theme) -> El {
     };
     let item = &s.items[i];
 
-    pane = pane.child(t.title(item.get("name")));
-    if item.deleted {
-        return pane.child(t.button("restore", "Restore", true, move |s| {
-            if let Some(item) = s.items.get(i) {
-                s.sync(Some(Change::Restore(item.raw.clone())))
-            }
-        }));
-    }
-    pane = pane.child(
-        row()
-            .gap(8.)
-            .child(t.button("edit", "Edit", false, move |s| {
-                if let Some(item) = s.items.get(i) {
-                    s.edit(item.kind, Some(i))
-                }
-            }))
-            .child(t.button(
-                "reveal",
-                if s.reveal { "Hide" } else { "Reveal" },
-                false,
-                |s| s.reveal = !s.reveal,
-            )),
-    );
-    for field in item.fields.keys() {
-        if field == "name" || item.get(field).is_empty() {
-            continue;
-        }
-        let key = field.clone();
-        let value = if field == "totp" {
-            otp::generate(item.get(field), now())
-                .map_or("Invalid TOTP".into(), |(v, n)| format!("{v}   {n}s"))
-        } else if !s.reveal && core::sensitive(field) {
-            "••••••••••••".into()
-        } else {
-            item.get(field).to_string()
-        };
-        pane = pane.child(
-            row()
-                .items_center()
-                .padding(12.)
-                .radius(8.)
-                .fill(t.panel)
-                .border(1., t.border)
+    let mut hero = row()
+        .items_center()
+        .gap(12.)
+        .h(60.)
+        .child(icons::badge(item, 48.))
+        .child(
+            col()
+                .grow(1.)
+                .min_w(0.)
+                .gap(4.)
                 .child(
-                    col().min_w(0.).grow(1.).gap(6.).child(t.meta(field)).child(
-                        text(value)
-                            .font(TextStyle::new(14., 500.).mono())
-                            .color(t.ink)
-                            .truncate(),
-                    ),
+                    text(item.get("name").to_owned())
+                        .font(TextStyle::new(21., 600.))
+                        .color(t.ink)
+                        .truncate(),
                 )
-                .child(t.button(&format!("copy-{field}"), "Copy", false, move |s| {
-                    s.copy_field(i, &key)
+                .child(t.meta(match item.kind {
+                    1 => "Login",
+                    2 => "Secure note",
+                    3 => "Card",
+                    4 => "Identity",
+                    _ => "SSH key",
                 })),
         );
+    if item.favorite {
+        hero = hero.child(rune::icon(&icons::STAR, 18.).color(t.warning))
     }
-    pane.child(t.button(
-        "trash",
-        if s.confirm {
-            "Confirm move to Trash"
-        } else {
-            "Move to Trash"
-        },
-        false,
-        move |s| {
-            if s.confirm {
+    if item.deleted {
+        return pane
+            .child(hero)
+            .child(t.button("restore", "Restore", true, move |s| {
                 if let Some(item) = s.items.get(i) {
-                    s.sync(Some(Change::Trash(item.raw.clone())))
+                    s.sync(Some(Change::Restore(item.raw.clone())))
                 }
+            }));
+    }
+    pane = pane.child(hero.child(t.button("edit", "Edit", false, move |s| {
+        if let Some(item) = s.items.get(i) {
+            let kind = item.kind;
+            s.reveal = None;
+            s.edit(kind, Some(i))
+        }
+    })));
+    if let Some(id) = item.raw["folderId"].as_str() {
+        pane = pane.child(
+            row()
+                .gap(6.)
+                .items_center()
+                .child(rune::icon(&icons::FOLDER, 15.).color(t.muted))
+                .child(t.meta(s.folder_name(id))),
+        )
+    }
+    let mut fields: Vec<_> = item
+        .fields
+        .keys()
+        .filter(|k| k.as_str() != "name" && !item.get(k).is_empty())
+        .collect();
+    fields.sort_by_key(|k| match k.as_str() {
+        "username" => 0,
+        "password" => 1,
+        "totp" => 2,
+        "uri" => 3,
+        "notes" => 5,
+        _ => 4,
+    });
+    let mut group = col().radius(12.).fill(t.side).border(1., t.border).px(14.);
+    for (n, field) in fields.iter().copied().enumerate() {
+        if n > 0 {
+            group = group.child(el().h(1.).fill(t.border))
+        }
+        let key = field.clone();
+        let visible = s.reveal.as_ref() == Some(field);
+        let secret = core::sensitive(field) && field != "totp";
+        let mut line = row().items_center().h(74.).gap(6.);
+        let label = super::popup::caption(field);
+        let mut chars = label.chars();
+        let title = chars
+            .next()
+            .map(|c| c.to_uppercase().to_string() + chars.as_str())
+            .unwrap_or_default();
+        let mut content = col().grow(1.).min_w(0.).gap(6.).child(t.meta(&title));
+        if field == "totp" {
+            if let Some((code, seconds)) = otp::generate(item.get(field), now()) {
+                let code = if code.len() == 6 {
+                    format!("{} {}", &code[..3], &code[3..])
+                } else {
+                    code
+                };
+                content = content.child(
+                    row()
+                        .items_center()
+                        .gap(12.)
+                        .child(
+                            text(code)
+                                .font(TextStyle::new(18., 600.).mono())
+                                .color(t.accent),
+                        )
+                        .child(rune::icon(&icons::CLOCK, 14.).color(t.muted))
+                        .child(t.meta(&format!("{seconds}s")).color(if seconds <= 5 {
+                            t.warning
+                        } else {
+                            t.muted
+                        })),
+                );
             } else {
-                s.confirm = true
+                content = content.child(t.label("Invalid verification code"))
             }
-        },
-    ))
+        } else {
+            let value = if secret && !visible {
+                "••••••••••••"
+            } else {
+                item.get(field)
+            };
+            let font = TextStyle::new(14., 500.);
+            content = content.child(
+                text(value.to_owned())
+                    .font(if secret { font.mono() } else { font })
+                    .color(t.ink)
+                    .truncate(),
+            );
+        }
+        line = line.child(content);
+        if secret {
+            let name = field.clone();
+            line = line.child(t.icon_button(
+                &format!("reveal-{field}"),
+                &format!("{} {label}", if visible { "Hide" } else { "Show" }),
+                if visible { &icons::HIDE } else { &icons::EYE },
+                move |s| {
+                    if s.selected == Some(i) {
+                        s.reveal = if visible { None } else { Some(name.clone()) }
+                    }
+                },
+            ));
+        }
+        group = group.child(line.child(t.icon_button(
+            &format!("copy-{field}"),
+            &format!("Copy {label}"),
+            &icons::COPY,
+            move |s| s.copy_field(i, &key),
+        )));
+    }
+    if !fields.is_empty() {
+        pane = pane.child(group)
+    }
+    pane.child(
+        row().items_center().child(
+            t.button(
+                "trash",
+                if s.confirm {
+                    "Confirm move to Trash"
+                } else {
+                    "Move to Trash"
+                },
+                false,
+                move |s| {
+                    if s.confirm {
+                        if let Some(item) = s.items.get(i) {
+                            s.sync(Some(Change::Trash(item.raw.clone())))
+                        }
+                    } else {
+                        s.confirm = true
+                    }
+                },
+            )
+            .fill(t.bg)
+            .child(rune::icon(&icons::TRASH, 15.).color(t.danger))
+            .gap(8.),
+        ),
+    )
 }
 
 pub(super) fn tools(s: &State, t: &Theme, page: i32, popup: bool) -> El {

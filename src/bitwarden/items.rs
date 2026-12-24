@@ -1,6 +1,55 @@
 use super::*;
 use std::collections::BTreeMap;
 
+pub struct Folder {
+    pub id: String,
+    name: SecretString,
+}
+impl Folder {
+    pub fn new(id: &str, name: &str) -> Self {
+        Self {
+            id: id.into(),
+            name: SecretString::from(name),
+        }
+    }
+    pub fn name(&self) -> &str {
+        self.name.expose_secret()
+    }
+    fn decode(rows: &Value, key: &SymmetricKey) -> Result<Vec<Self>> {
+        let mut folders = Vec::new();
+        if !rows.is_null() {
+            for row in rows.as_array().ok_or(FORMAT)? {
+                let id = row["id"].as_str().filter(|v| !v.is_empty()).ok_or(FORMAT)?;
+                let name = row["name"]
+                    .as_str()
+                    .ok_or(FORMAT)?
+                    .parse::<EncString>()
+                    .and_then(|v| v.decrypt_string(key))
+                    .map_err(|_| CRYPTO)?;
+                folders.push(Self {
+                    id: id.into(),
+                    name,
+                });
+            }
+        }
+        folders.sort_by_cached_key(|f| f.name().to_lowercase());
+        folders.push(Self::new("", "No folder"));
+        Ok(folders)
+    }
+}
+
+#[test]
+fn encrypted_folders_keep_nested_paths_and_ids() {
+    let key = SymmetricKey::generate().unwrap();
+    let encrypted = EncString::encrypt(&key, b"Work/Servers")
+        .unwrap()
+        .to_string();
+    let folders = Folder::decode(&json!([{"id":"test","name":encrypted}]), &key).unwrap();
+    assert_eq!(folders[0].name(), "Work/Servers");
+    assert_eq!(folders[0].id, "test");
+    assert!(folders[1].id.is_empty());
+}
+
 pub struct Item {
     pub kind: i32,
     pub favorite: bool,
@@ -220,7 +269,8 @@ impl Account {
                 items.push(item)
             }
         }
-        Ok(Response::Loaded(self, items))
+        let folders = Folder::decode(&body["folders"], &self.key)?;
+        Ok(Response::Loaded(self, items, folders))
     }
 }
 

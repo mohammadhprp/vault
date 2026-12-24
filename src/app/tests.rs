@@ -10,6 +10,34 @@ fn click(rt: &mut Runtime<State>, key: &str) {
 }
 
 #[test]
+fn desktop_filters_and_reveals_are_scoped() {
+    let mut state = State::new();
+    sample(&mut state);
+    let mut rt = Runtime::new(
+        state,
+        super::ui::view,
+        (1080., 710.),
+        Env {
+            system_dark: true,
+            scale: 2.,
+        },
+    );
+    click(&mut rt, "reveal-password");
+    assert_eq!(rt.state.reveal.as_deref(), Some("password"));
+    click(&mut rt, "folder-work");
+    assert!(rt.state.reveal.is_none());
+    assert_eq!(rt.state.results().len(), 5);
+    click(&mut rt, "folder-");
+    assert_eq!(rt.state.results().len(), 4);
+    click(&mut rt, "filter-0");
+    assert_eq!(rt.state.results().len(), 12);
+    click(&mut rt, "categories");
+    assert!(rt.find("filter-5").is_none());
+    click(&mut rt, "lock");
+    assert!(rt.state.folders.is_empty());
+}
+
+#[test]
 fn quick_access_filter_and_detail_preserve_desktop_selection() {
     let mut state = State::new();
     sample(&mut state);

@@ -1,6 +1,7 @@
 mod editor;
 mod icons;
 mod popup;
+mod sidebar;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -80,7 +81,7 @@ pub fn run() {
         if s.account.is_none() {
             s.lock()
         }
-        s.reveal = false;
+        s.reveal = None;
         s.generated.clear_and_hide();
         s.password.clear_and_hide();
         s.code.clear_and_hide();
@@ -104,7 +105,12 @@ pub fn run() {
 
 #[cfg(debug_assertions)]
 fn sample(s: &mut State) {
-    use crate::bitwarden::Item;
+    use crate::bitwarden::{Folder, Item};
+    s.folders = vec![
+        Folder::new("home", "Personal"),
+        Folder::new("work", "Work"),
+        Folder::new("", "No folder"),
+    ];
     for (kind, name, user) in [
         (1, "GitHub", "alex-example"),
         (1, "Linear", "alex@studio.example"),
@@ -146,7 +152,11 @@ fn sample(s: &mut State) {
             fields,
             favorite: s.items.len() < 2,
             deleted: false,
-            raw: serde_json::Value::Null,
+            raw: serde_json::json!({"folderId":match name {
+                "GitHub"|"Linear"|"Figma"|"Build server"|"Studio Mastercard"=>Some("work"),
+                "Home Wi-Fi"|"iCloud"|"Travel Visa"=>Some("home"),
+                _=>None,
+            }}),
         });
     }
     s.select(Some(0));

@@ -16,6 +16,7 @@ const SIZE: (f32, f32) = (408., 570.);
 pub struct Panel {
     query: TextEdit,
     filter: i32,
+    folder: Option<String>,
     tab: usize,
     detail: Option<usize>,
     actions: Option<usize>,
@@ -45,7 +46,11 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         _ if s.account.is_none() || s.popup.editing => return false,
         Key::Command('f') => tx.focus("find", true),
         Key::Down | Key::Up | Key::Enter => {
-            let rows = s.search(&s.popup.query.text, s.popup.filter);
+            let rows = s.search(
+                &s.popup.query.text,
+                s.popup.filter,
+                s.popup.folder.as_deref(),
+            );
             let current = rows.iter().position(|&i| Some(i) == s.popup.cursor);
             if event.key == Key::Enter {
                 s.popup.detail = rows.get(current.unwrap_or(0)).copied()
@@ -174,7 +179,7 @@ fn edit(s: &mut State, kind: i32, index: Option<usize>) {
         s.message = "Finish your open edit first.";
         return;
     }
-    s.edit(kind, index);
+    s.edit_in_folder(kind, index, s.popup.folder.clone());
     s.popup.editing = s.editor.is_some();
     s.popup.add = false;
 }
@@ -188,7 +193,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .radius(12.)
         .clip_rounded(12.)
         .border(1., t.border)
-        .fill(t.side);
+        .fill(t.bg);
     let header = row()
         .w_full()
         .h(46.)
@@ -198,43 +203,75 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .fill(t.panel)
         .child(t.title("vault"))
         .child(space())
-        .child(t.button("expand", "Open vault  ↗", false, |s| {
-            if let Some(h) = &s.main {
-                h.open();
-                h.focus()
-            }
-        }));
+        .child(
+            t.icon_button("expand", "Open vault", &super::icons::ARROW, |s| {
+                if let Some(h) = &s.main {
+                    h.open();
+                    h.focus()
+                }
+            }),
+        );
     if s.account.is_none() && s.items.is_empty() {
         return panel
             .child(header)
             .child(col().grow(1.).center().child(login(s, &t)));
     }
-    panel = panel.child(header.child(t.button("lock", "Lock", false, State::lock)));
+    panel = panel.child(header.child(t.icon_button(
+        "lock",
+        "Lock vault",
+        &super::icons::LOCK,
+        State::lock,
+    )));
     let content = if let Some(editor) = &s.editor
         && p.editing
     {
-        super::editor::view(editor, &t)
+        super::editor::view(editor, &t, s)
     } else if p.add || p.filters {
-        let mut menu = col().padding(16.).gap(8.).grow(1.).child(t.title(if p.add {
-            "New item"
-        } else {
-            "Filter by type"
-        }));
+        let mut menu = col()
+            .padding(16.)
+            .gap(6.)
+            .grow(1.)
+            .min_h(0.)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(t.title(if p.add { "New item" } else { "Filter by type" }));
         for (i, name) in TYPES.iter().enumerate() {
             if (p.add && !(1..=5).contains(&i)) || i == 8 {
                 continue;
             }
-            menu = menu.child(
-                t.button(name, name, !p.add && p.filter == i as i32, move |s| {
+            menu = menu.child(t.button(
+                name,
+                name,
+                !p.add && p.folder.is_none() && p.filter == i as i32,
+                move |s| {
                     if s.popup.add {
                         edit(s, i as i32, None)
                     } else {
                         s.popup.filter = i as i32;
+                        s.popup.folder = None;
                         s.popup.filters = false;
                         s.popup.actions = None
                     }
-                }),
-            )
+                },
+            ))
+        }
+        if p.filters {
+            menu = menu.child(t.meta("My folders"));
+            for f in &s.folders {
+                let id = f.id.clone();
+                menu = menu.child(t.button(
+                    &format!("folder-{id}"),
+                    f.name(),
+                    p.folder.as_ref() == Some(&id),
+                    move |s| {
+                        s.popup.folder = Some(id.clone());
+                        s.popup.filter = 0;
+                        s.popup.filters = false;
+                        s.popup.actions = None;
+                    },
+                ));
+            }
         }
         menu.child(t.button("cancel", "Cancel", false, |s| {
             s.popup.filters = false;
@@ -266,7 +303,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .enumerate()
     {
         use super::icons::*;
-        let color = if p.tab == i { t.blue } else { t.muted };
+        let color = if p.tab == i { t.accent } else { t.muted };
         tabs = tabs.child(
             col()
                 .key(*name)
@@ -295,8 +332,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 
 fn results(s: &State, t: &Theme) -> El {
     let p = &s.popup;
-    let rows = s.search(&p.query.text, p.filter);
-    let mut body = col()
+    let rows = s.search(&p.query.text, p.filter, p.folder.as_deref());
+    let heading = p
+        .folder
+        .as_deref()
+        .map_or(TYPES[p.filter as usize], |id| s.folder_name(id));
+    let body = col()
         .grow(1.)
         .min_h(0.)
         .padding(12.)
@@ -304,25 +345,23 @@ fn results(s: &State, t: &Theme) -> El {
         .child(
             row()
                 .items_center()
-                .child(t.button(
-                    "filters",
-                    &format!("{}  ▾", TYPES[p.filter as usize]),
-                    false,
-                    |s| s.popup.filters = true,
-                ))
+                .child(t.button("filters", &format!("{heading}  ▾"), false, |s| {
+                    s.popup.filters = true
+                }))
                 .child(space())
-                .child(t.meta(&format!("{} items", rows.len()))),
+                .child(t.button("add", "+ New", true, |s| s.popup.add = true)),
         )
         .child(
-            t.field(
+            t.search(
                 text_input(&p.query, TextStyle::new(13., 400.))
                     .key("find")
                     .label("Search vault")
                     .placeholder("Search vault", t.muted)
                     .on_edit(|s: &mut State| &mut s.popup.query),
+                false,
             ),
         );
-    let mut list = col().grow(1.).min_h(0.).gap(6.).scroll(ScrollSpec {
+    let mut list = col().grow(1.).min_h(0.).gap(3.).scroll(ScrollSpec {
         stick_bottom: false,
     });
     if rows.is_empty() {
@@ -354,14 +393,13 @@ fn results(s: &State, t: &Theme) -> El {
             .h(52.)
             .px(8.)
             .radius(8.)
-            .border(1., t.border)
             .fill(if p.cursor == Some(i) {
                 t.selected
             } else {
-                t.panel
+                t.bg
             })
             .hover_fill(t.hover)
-            .child(rune::icon(super::icons::TYPES[item.kind as usize], 18.).color(t.muted))
+            .child(super::icons::badge(item, 32.))
             .child(
                 col()
                     .key(format!("match-{i}"))
@@ -384,7 +422,7 @@ fn results(s: &State, t: &Theme) -> El {
                     .role("button")
                     .label("Copy field")
                     .hover_fill(t.selected)
-                    .child(rune::icon(&super::icons::COPY, 17.).color(t.blue))
+                    .child(rune::icon(&super::icons::COPY, 17.).color(t.muted))
                     .on_press(move |s: &mut State| {
                         s.touch();
                         s.popup.actions = if s.popup.actions == Some(i) {
@@ -395,9 +433,12 @@ fn results(s: &State, t: &Theme) -> El {
                     }),
             )
             .child(
-                t.button(&format!("more-{i}"), "•••", false, move |s| {
-                    s.popup.detail = Some(i)
-                })
+                t.icon_button(
+                    &format!("more-{i}"),
+                    "View item",
+                    &super::icons::RIGHT,
+                    move |s| s.popup.detail = Some(i),
+                )
                 .px(6.),
             );
         list = list.child(line);
@@ -416,12 +457,7 @@ fn results(s: &State, t: &Theme) -> El {
             }
         }
     }
-    body = body.child(list);
-    body.child(
-        row()
-            .child(space())
-            .child(t.button("add", "+ New", true, |s| s.popup.add = true)),
-    )
+    body.child(list)
 }
 
 pub fn caption(field: &str) -> &str {

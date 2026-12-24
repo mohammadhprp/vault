@@ -11,10 +11,14 @@ pub struct Editor {
     kind: i32,
     raw: Value,
     favorite: bool,
+    choosing_folder: bool,
     fields: Vec<(String, SecretInput)>,
 }
 impl State {
     pub fn edit(&mut self, kind: i32, index: Option<usize>) {
+        self.edit_in_folder(kind, index, self.folder.clone());
+    }
+    pub fn edit_in_folder(&mut self, kind: i32, index: Option<usize>, folder: Option<String>) {
         if self.busy() || self.account.is_none() {
             return;
         }
@@ -31,7 +35,11 @@ impl State {
         self.message = "";
         self.editor = Some(Editor {
             kind,
-            raw: item.map_or(json!({}), |it| it.raw.clone()),
+            raw: item.map_or_else(
+                || json!({"folderId":folder.as_deref().filter(|id|!id.is_empty())}),
+                |it| it.raw.clone(),
+            ),
+            choosing_folder: false,
             favorite: item.is_some_and(|it| it.favorite),
             fields: keys
                 .into_iter()
@@ -70,7 +78,7 @@ impl State {
         self.sync(Some(Change::Save(item)));
     }
 }
-pub fn view(e: &Editor, t: &Theme) -> El {
+pub fn view(e: &Editor, t: &Theme, s: &State) -> El {
     let mut list = col()
         .key("edit-fields")
         .grow(1.)
@@ -100,6 +108,39 @@ pub fn view(e: &Editor, t: &Theme) -> El {
             t.field(input)
         };
         list = list.child(t.meta(key)).child(control);
+        if key == "name" {
+            let id = e.raw["folderId"].as_str().unwrap_or_default();
+            list = list.child(t.meta("Folder")).child(t.button(
+                "choose-folder",
+                &format!("{}  ▾", s.folder_name(id)),
+                false,
+                |s| {
+                    if let Some(e) = &mut s.editor {
+                        e.choosing_folder = !e.choosing_folder
+                    }
+                },
+            ));
+            if e.choosing_folder {
+                for f in &s.folders {
+                    let target = f.id.clone();
+                    list = list.child(t.button(
+                        &format!("assign-{target}"),
+                        f.name(),
+                        target == id,
+                        move |s| {
+                            if let Some(e) = &mut s.editor {
+                                e.raw["folderId"] = if target.is_empty() {
+                                    Value::Null
+                                } else {
+                                    json!(target)
+                                };
+                                e.choosing_folder = false;
+                            }
+                        },
+                    ));
+                }
+            }
+        }
         if key == "password" {
             list = list.child(
                 t.button("generate", "Generate new password", false, move |s| {
