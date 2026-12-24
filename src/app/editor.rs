@@ -19,6 +19,10 @@ impl State {
         self.edit_in_folder(kind, index, self.folder.clone());
     }
     pub fn edit_in_folder(&mut self, kind: i32, index: Option<usize>, folder: Option<String>) {
+        if self.cached {
+            self.message = "Sync before editing.";
+            return;
+        }
         if self.busy() || self.account.is_none() {
             return;
         }
@@ -123,9 +127,10 @@ pub fn view(e: &Editor, t: &Theme, s: &State) -> El {
             if e.choosing_folder {
                 for f in &s.folders {
                     let target = f.id.clone();
-                    list = list.child(t.button(
+                    list = list.child(t.option(
                         &format!("assign-{target}"),
                         f.name(),
+                        &super::icons::FOLDER,
                         target == id,
                         move |s| {
                             if let Some(e) = &mut s.editor {
@@ -142,16 +147,20 @@ pub fn view(e: &Editor, t: &Theme, s: &State) -> El {
             }
         }
         if key == "password" {
-            list = list.child(
-                t.button("generate", "Generate new password", false, move |s| {
+            list = list.child(t.option(
+                "generate",
+                "Generate new password",
+                &super::icons::WAND,
+                false,
+                move |s| {
                     s.generate();
                     if let Some(editor) = &mut s.editor {
                         editor.fields[i].1 = s
                             .generated
                             .expose_secret(|v| SecretInput::new(v.to_owned()));
                     }
-                }),
-            );
+                },
+            ));
         }
     }
     col()

@@ -10,6 +10,35 @@ fn click(rt: &mut Runtime<State>, key: &str) {
 }
 
 #[test]
+fn menu_codes_generator_and_settings() {
+    let mut state = State::new();
+    sample(&mut state);
+    let mut rt = Runtime::new(
+        state,
+        popup::view,
+        (408., 570.),
+        Env {
+            system_dark: false,
+            scale: 2.,
+        },
+    );
+    click(&mut rt, "Codes");
+    assert!(rt.find("quick-code-0").is_some());
+    click(&mut rt, "Generator");
+    assert_eq!(rt.state.generated.len(), 24);
+    click(&mut rt, "symbols");
+    assert!(
+        rt.state
+            .generated
+            .expose_secret(|v| v.bytes().all(|b| b.is_ascii_alphanumeric()))
+    );
+    click(&mut rt, "Settings");
+    click(&mut rt, "time15");
+    assert_eq!(rt.state.minutes, 15);
+    assert!(rt.state.generated.is_empty());
+}
+
+#[test]
 fn desktop_filters_and_reveals_are_scoped() {
     let mut state = State::new();
     sample(&mut state);

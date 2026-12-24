@@ -1,4 +1,5 @@
 mod editor;
+mod favicons;
 mod icons;
 mod popup;
 mod sidebar;
@@ -6,6 +7,7 @@ mod state;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod tools;
 mod ui;
 use crate::core;
 use rune::{App, AppSpec, Key, KeyEvent, Tx};
@@ -23,13 +25,15 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Command('w') => tx.close_window(),
         Key::Command('l') => s.lock(),
+        Key::Escape if s.page == 3 => s.page = 0,
+        _ if s.page == 3 => return false,
         Key::Escape if s.editor.is_some() => s.editor = None,
         Key::Escape if s.step != 0 => s.lock(),
         Key::Enter if s.account.is_none() => s.login(),
         _ if s.account.is_none() || s.editor.is_some() => return false,
         Key::Command('f') => tx.focus("search", true),
         Key::Command('r') => s.sync(None),
-        Key::Command('n') => s.edit(1, None),
+        Key::Command('n') => s.page = 3,
         Key::Escape if !s.query.text.is_empty() => s.query = rune::TextEdit::new(""),
         Key::Up | Key::Down => {
             let rows = s.results();
@@ -58,6 +62,24 @@ pub fn run() {
         #[cfg(debug_assertions)]
         scenes: &[
             ("sample", sample),
+            ("new", |s| {
+                sample(s);
+                s.page = 3
+            }),
+            ("generator", |s| {
+                sample(s);
+                s.generate();
+                s.popup.tab = 1
+            }),
+            ("settings", |s| {
+                sample(s);
+                s.popup.tab = 3
+            }),
+            ("codes", |s| {
+                sample(s);
+                s.popup.tab = 2;
+                s.popup.filter = 7
+            }),
             ("verification", |s| s.step = 1),
             ("filled", |s| {
                 s.email = rune::TextEdit::new("alex@example.invalid");
@@ -90,6 +112,9 @@ pub fn run() {
             s.lock()
         }
         s.reveal = None;
+        if s.page == 3 {
+            s.page = 0
+        }
         s.new_pin.clear_and_hide();
         s.confirm_pin.clear_and_hide();
         s.generated.clear_and_hide();

@@ -197,6 +197,7 @@ pub fn view(s: &State, t: &Theme) -> El {
                 .on_press(|s: &mut State| {
                     s.touch();
                     s.page = 1;
+                    s.generate();
                     s.select(None)
                 }),
         )
@@ -206,6 +207,7 @@ pub fn view(s: &State, t: &Theme) -> El {
         .h_full()
         .px(12.)
         .fill(t.side)
+        .child(el().h(28.))
         .child(header)
         .child(nav)
         .child(el().h(1.).fill(t.border))

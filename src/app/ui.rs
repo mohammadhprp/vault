@@ -1,6 +1,6 @@
 use super::{State, editor, icons, state::now, theme::Theme};
 use crate::{bitwarden::Change, core, otp};
-use rune::{Color, Cx, El, ScrollSpec, TextStyle, col, el, row, secret_input, text, text_input};
+use rune::{Cx, El, ScrollSpec, TextStyle, col, el, row, secret_input, text, text_input};
 
 pub(super) const TYPES: [&str; 9] = [
     "All items",
@@ -70,8 +70,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         && !s.popup.editing
     {
         body = body.child(editor::view(e, &t, s))
-    } else if s.page != 0 {
-        body = body.child(tools(s, &t, s.page, false))
+    } else if matches!(s.page, 1 | 2) {
+        body = body.child(super::tools::view(s, &t, s.page, false))
     } else {
         body = body
             .child(list(s, &t))
@@ -79,11 +79,32 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .child(detail(s, &t));
     }
     let mut out = root.child(body);
+    if s.cached {
+        out = out.child(cached(&t))
+    }
     if !s.message.is_empty() {
         out = out.child(row().px(16.).py(8.).child(status(s, &t)))
     }
 
+    if s.page == 3 {
+        out = out.child(
+            super::tools::new_item(&t, false)
+                .absolute(230., 52.)
+                .w(282.)
+                .modal(true, |s: &mut State| s.page = 0),
+        )
+    }
     out
+}
+pub(super) fn cached(t: &Theme) -> El {
+    row()
+        .items_center()
+        .px(14.)
+        .gap(8.)
+        .fill(t.side)
+        .child(t.meta("Last synced copy · read only"))
+        .child(space())
+        .child(t.button("refresh-cache", "Sync now", false, |s| s.sync(None)))
 }
 
 pub(super) fn login(s: &State, t: &Theme) -> El {
@@ -273,7 +294,9 @@ fn list(s: &State, t: &Theme) -> El {
     for i in results {
         let item = &s.items[i];
         let name = item.get("name");
-        let sub = if item.get("username").is_empty() {
+        let sub = if item.kind == 5 && !item.get("keyFingerprint").is_empty() {
+            item.get("keyFingerprint")
+        } else if item.get("username").is_empty() {
             TYPES[item.kind as usize]
         } else {
             item.get("username")
@@ -291,7 +314,7 @@ fn list(s: &State, t: &Theme) -> El {
                 t.bg
             })
             .hover_fill(t.hover)
-            .child(icons::badge(item, 34.))
+            .child(icons::badge(s, item, 34.))
             .child(
                 col()
                     .grow(1.)
@@ -341,7 +364,7 @@ fn detail(s: &State, t: &Theme) -> El {
         .items_center()
         .gap(12.)
         .h(60.)
-        .child(icons::badge(item, 48.))
+        .child(icons::badge(s, item, 48.))
         .child(
             col()
                 .grow(1.)
@@ -507,128 +530,4 @@ fn detail(s: &State, t: &Theme) -> El {
             .gap(8.),
         ),
     )
-}
-
-pub(super) fn tools(s: &State, t: &Theme, page: i32, popup: bool) -> El {
-    let mut pane = col()
-        .grow(1.)
-        .min_h(0.)
-        .padding(24.)
-        .gap(14.)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        });
-    if page == 3 {
-        pane = pane.child(t.title("New item"));
-        for (i, label) in TYPES.iter().enumerate().take(6).skip(1) {
-            pane = pane.child(t.button(label, label, false, move |s| {
-                s.page = 0;
-                s.edit(i as i32, None)
-            }))
-        }
-    } else if page == 1 {
-        pane = pane
-            .child(t.title("Password generator"))
-            .child(
-                row()
-                    .items_center()
-                    .gap(16.)
-                    .child(t.button("minus", "−", false, |s| {
-                        s.length = s.length.saturating_sub(1).max(14);
-                        s.generate()
-                    }))
-                    .child(t.label(&format!("{} characters", s.length)))
-                    .child(t.button("plus", "+", false, |s| {
-                        s.length = (s.length + 1).min(100);
-                        s.generate()
-                    })),
-            )
-            .child(t.button("generate", "Generate password", true, State::generate));
-        if !s.generated.is_empty() {
-            let mut strength = row().gap(4.).role("img").label("Generated password length");
-            for n in [14, 16, 20, 24, 32] {
-                strength = strength.child(el().grow(1.).h(5.).radius(2.).fill(if s.length >= n {
-                    Color::srgb(0xfcba00)
-                } else {
-                    t.border
-                }));
-            }
-            pane = pane.child(strength).child(t.meta(if s.length >= 20 {
-                "Very strong random password"
-            } else {
-                "Strong random password"
-            }));
-            pane = pane.child(t.label("••••••••••••••••")).child(t.button(
-                "copy",
-                "Copy password",
-                false,
-                |s| s.copy(s.generated.expose_secret(str::to_owned)),
-            ));
-        }
-    } else {
-        pane = pane
-            .child(t.title("Settings"))
-            .child(t.meta("Lock after inactivity"));
-        let mut options = row().gap(8.);
-        for n in [1, 5, 15, 30] {
-            options = options.child(t.button(
-                &format!("time{n}"),
-                &format!("{n} min"),
-                n == s.minutes,
-                move |s| s.minutes = n,
-            ))
-        }
-        pane = pane.child(options);
-        if s.saved.is_some() {
-            pane = pane
-                .child(t.label("PIN unlock"))
-                .child(t.meta("Master password required after restarting vault."));
-            if s.pin.is_some() {
-                pane =
-                    pane.child(t.button("disable-pin", "Disable PIN", false, State::disable_pin));
-            } else {
-                let style = TextStyle::new(13., 400.);
-                pane = pane
-                    .child(
-                        t.field(
-                            secret_input(&s.new_pin, style)
-                                .key("new-pin")
-                                .label("New PIN")
-                                .placeholder("New PIN · 6–12 digits", t.muted)
-                                .on_secret_edit(|s: &mut State| &mut s.new_pin),
-                        ),
-                    )
-                    .child(
-                        t.field(
-                            secret_input(&s.confirm_pin, style)
-                                .key("confirm-pin")
-                                .label("Confirm PIN")
-                                .placeholder("Confirm PIN", t.muted)
-                                .on_secret_edit(|s: &mut State| &mut s.confirm_pin),
-                        ),
-                    )
-                    .child(t.button("enable-pin", "Enable PIN", false, State::enable_pin));
-            }
-        }
-        pane = pane
-            .child(t.button("sync", "Sync now", false, |s| s.sync(None)))
-            .child(t.button("logout", "Sign out", false, State::sign_out))
-            .child(t.button("updates", "Check for updates", false, |s| {
-                s.updates.check(true);
-                if let Some(main) = &s.main {
-                    main.open();
-                    main.focus()
-                }
-            }))
-            .child(t.meta(concat!(
-                "vault ",
-                env!("CARGO_PKG_VERSION"),
-                "   ·   Blood + Rune"
-            )));
-    }
-    if popup {
-        pane
-    } else {
-        pane.child(t.button("return", "Back to vault", false, |s| s.page = 0))
-    }
 }

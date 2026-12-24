@@ -41,6 +41,8 @@ pub struct State {
     pub email: TextEdit,
     pub password: SecretInput,
     pub saved: Option<bitwarden::Saved>,
+    snapshot: Option<std::sync::Arc<serde_json::Value>>,
+    pub cached: bool,
     pub pin: Option<bitwarden::Pin>,
     pub use_pin: bool,
     pub new_pin: SecretInput,
@@ -68,6 +70,12 @@ pub struct State {
     pub message: &'static str,
     pub minutes: u64,
     pub generated: SecretInput,
+    pub show_generated: bool,
+    pub uppercase: bool,
+    pub digits: bool,
+    pub symbols: bool,
+    pub pin_setup: bool,
+    pub icons: super::favicons::Cache,
     pub length: usize,
     pub editor: Option<Editor>,
     pending: Option<Receiver<bitwarden::Result<Response>>>,
@@ -84,6 +92,8 @@ impl State {
             email: TextEdit::new(""),
             password: SecretInput::empty(),
             saved: None,
+            snapshot: None,
+            cached: false,
             pin: None,
             use_pin: false,
             new_pin: SecretInput::empty(),
@@ -110,6 +120,12 @@ impl State {
             message: "",
             minutes: 5,
             generated: SecretInput::empty(),
+            show_generated: false,
+            uppercase: true,
+            digits: true,
+            symbols: true,
+            pin_setup: false,
+            icons: Default::default(),
             length: 24,
             editor: None,
             pending: None,
@@ -135,12 +151,14 @@ impl State {
     }
     pub fn sign_out(&mut self) {
         self.lock();
+        self.icons.enabled = false;
         self.disable_pin();
         if let Err(message) = bitwarden::Saved::forget() {
             self.message = message;
             return;
         }
         self.saved = None;
+        self.snapshot = None;
         self.email = TextEdit::new("");
     }
     pub fn disable_pin(&mut self) {
@@ -150,6 +168,7 @@ impl State {
         self.confirm_pin.clear_and_hide();
     }
     pub fn enable_pin(&mut self) {
+        self.pin_setup = false;
         let Some(account) = &self.account else { return };
         let pin = self.new_pin.expose_secret(|v| SecretString::from(v));
         let valid = self.confirm_pin.expose_secret(|v| {
@@ -182,6 +201,13 @@ impl State {
         self.pending.is_some()
     }
     pub fn lock(&mut self) {
+        self.cached = false;
+        if self.saved.is_none() {
+            self.snapshot = None
+        }
+        self.icons.clear();
+        self.show_generated = false;
+        self.pin_setup = false;
         self.challenge = None;
         self.new_pin.clear_and_hide();
         self.confirm_pin.clear_and_hide();
@@ -207,6 +233,7 @@ impl State {
     }
     pub fn tick(&mut self) {
         self.updates.poll();
+        self.icons.poll();
         let time = now();
         if time < self.last || core::expired(time - self.last, self.minutes) {
             self.lock();
@@ -237,11 +264,12 @@ impl State {
                     self.code.clear_and_hide();
                     self.message = "";
                 }
-                Ok(Response::Loaded(account, items, folders)) => {
+                Ok(Response::Loaded(account, items, folders, snapshot, cached)) => {
+                    self.snapshot = Some(snapshot);
                     self.challenge = None;
                     self.message = "";
                     self.pin_attempts = 0;
-                    if self.account.is_none() {
+                    if !cached && (self.account.is_none() || self.cached) {
                         self.saved = account.saved.clone();
                         if let Some(saved) = &self.saved {
                             self.eu = saved.eu();
@@ -260,10 +288,14 @@ impl State {
                     {
                         self.folder = None
                     }
+                    self.cached = cached;
                     self.folders = folders;
                     self.popup = Default::default();
                     self.account = Some(account);
                     self.items = items;
+                    if !self.cached {
+                        self.icons.load(&self.items, self.eu)
+                    }
                     self.editor = None;
                     self.select(None);
                     self.password.clear_and_hide();
@@ -272,6 +304,13 @@ impl State {
                 }
                 Err(message) => {
                     self.message = message;
+                    if message == bitwarden::BAD_PIN {
+                        self.pin_attempts += 1;
+                        if self.pin_attempts >= 5 {
+                            self.disable_pin();
+                            self.message = "Incorrect PIN. Use your master password.";
+                        }
+                    }
                     self.code.clear_and_hide();
                     if self.step == 0 {
                         self.password.clear_and_hide()
@@ -301,16 +340,11 @@ impl State {
                 return;
             }
             let pin = if self.use_pin { self.pin.clone() } else { None };
-            if pin.is_some() {
-                self.pin_attempts += 1;
-                if self.pin_attempts >= 5 {
-                    self.disable_pin()
-                }
-            }
+            let snapshot = self.snapshot.clone();
             let password = self.password.expose_secret(|v| SecretString::from(v));
             self.password.clear_and_hide();
             self.message = "Unlocking…";
-            self.run(move || saved.resume(password, pin));
+            self.run(move || saved.resume(password, pin, snapshot));
             return;
         }
         let email = self.email.text.trim().to_lowercase();
@@ -352,6 +386,14 @@ impl State {
             return;
         };
         self.message = "Syncing…";
+        if self.cached {
+            if change.is_some() {
+                self.message = "Sync before making changes.";
+                return;
+            }
+            self.run(move || account.reconnect());
+            return;
+        }
         self.run(move || {
             if let Some(change) = change {
                 account.change(change)?
@@ -392,13 +434,32 @@ impl State {
         self.confirm = false
     }
     pub fn generate(&mut self) {
-        let alphabet = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*-_";
+        let mut sets = vec![b"abcdefghijkmnopqrstuvwxyz".as_slice()];
+        if self.uppercase {
+            sets.push(b"ABCDEFGHJKLMNPQRSTUVWXYZ")
+        }
+        if self.digits {
+            sets.push(b"23456789")
+        }
+        if self.symbols {
+            sets.push(b"!@#$%&*-_")
+        }
+        let alphabet = sets.concat();
         let mut rng = rand::rng();
-        self.generated = SecretInput::new(
-            (0..self.length)
-                .map(|_| alphabet[rng.random_range(0..alphabet.len())] as char)
-                .collect::<String>(),
-        );
+        loop {
+            let candidate = zeroize::Zeroizing::new(
+                (0..self.length)
+                    .map(|_| alphabet[rng.random_range(0..alphabet.len())] as char)
+                    .collect::<String>(),
+            );
+            if sets
+                .iter()
+                .all(|set| candidate.bytes().any(|b| set.contains(&b)))
+            {
+                self.generated = SecretInput::new(candidate.as_str());
+                break;
+            }
+        }
     }
     pub fn copy_field(&mut self, index: usize, name: &str) {
         let Some(item) = self.items.get(index) else {

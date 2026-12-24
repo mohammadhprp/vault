@@ -129,7 +129,11 @@ impl Theme {
             .px(12.)
             .h(30.)
             .radius(8.)
-            .fill(if primary { self.blue } else { self.input })
+            .fill(if primary {
+                self.blue
+            } else {
+                self.input.alpha(0.)
+            })
             .hover_fill(if primary {
                 self.blue.alpha(0.85)
             } else {
@@ -137,11 +141,44 @@ impl Theme {
             })
             .child(
                 self.label(label)
-                    .color(if primary { Color::WHITE } else { self.ink }),
+                    .color(if primary { Color::WHITE } else { self.accent }),
             )
             .on_press(move |s: &mut State| {
                 s.touch();
                 action(s)
             })
+    }
+    pub fn option(
+        &self,
+        key: &str,
+        label: &str,
+        glyph: &'static rune::Icon,
+        selected: bool,
+        action: impl Fn(&mut State) + 'static,
+    ) -> El {
+        let mut line = row()
+            .key(key.to_owned())
+            .label(label.to_owned())
+            .role("button")
+            .focusable(true)
+            .h(34.)
+            .items_center()
+            .px(10.)
+            .gap(10.)
+            .radius(8.)
+            .hover_fill(self.hover)
+            .child(rune::icon(glyph, 17.).color(if selected { self.accent } else { self.muted }))
+            .child(self.label(label).min_w(0.).grow(1.).color(if selected {
+                self.accent
+            } else {
+                self.ink
+            }));
+        if selected {
+            line = line.child(rune::icon(&super::icons::CHECK, 16.).color(self.accent))
+        }
+        line.on_press(move |s: &mut State| {
+            s.touch();
+            action(s)
+        })
     }
 }

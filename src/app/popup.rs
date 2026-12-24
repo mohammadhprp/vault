@@ -15,14 +15,14 @@ const SIZE: (f32, f32) = (408., 570.);
 #[derive(Default)]
 pub struct Panel {
     query: TextEdit,
-    filter: i32,
+    pub(super) filter: i32,
     folder: Option<String>,
-    tab: usize,
-    detail: Option<usize>,
+    pub(super) tab: usize,
+    pub(super) detail: Option<usize>,
     actions: Option<usize>,
     cursor: Option<usize>,
     filters: bool,
-    add: bool,
+    pub(super) add: bool,
     pub(super) editing: bool,
 }
 
@@ -109,6 +109,8 @@ pub fn install(app: &mut App<State>) -> Option<Arc<Mutex<Option<Tray>>>> {
                 }
                 s.popup = Panel::default();
                 s.generated.clear_and_hide();
+                s.show_generated = false;
+                s.pin_setup = false;
                 s.new_pin.clear_and_hide();
                 s.confirm_pin.clear_and_hide();
                 if s.account.is_none() && !s.busy() && s.step == 0 {
@@ -184,7 +186,7 @@ pub fn install(app: &mut App<State>) -> Option<Arc<Mutex<Option<Tray>>>> {
     Some(holder)
 }
 
-fn edit(s: &mut State, kind: i32, index: Option<usize>) {
+pub(super) fn edit(s: &mut State, kind: i32, index: Option<usize>) {
     if s.editor.is_some() {
         s.message = "Finish your open edit first.";
         return;
@@ -236,65 +238,75 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         && p.editing
     {
         super::editor::view(editor, &t, s)
-    } else if p.add || p.filters {
+    } else if p.add {
+        super::tools::new_item(&t, true)
+    } else if p.filters {
         let mut menu = col()
             .padding(16.)
-            .gap(6.)
+            .gap(2.)
             .grow(1.)
             .min_h(0.)
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
-            .child(t.title(if p.add { "New item" } else { "Filter by type" }));
-        for (i, name) in TYPES.iter().enumerate() {
-            if (p.add && !(1..=5).contains(&i)) || i == 8 {
-                continue;
+            .child(
+                row()
+                    .items_center()
+                    .child(t.title("Filter vault"))
+                    .child(space())
+                    .child(
+                        t.icon_button("cancel", "Close filters", &super::icons::CLOSE, |s| {
+                            s.popup.filters = false
+                        }),
+                    ),
+            );
+        for i in [0, 6, 7, 1, 2, 3, 4, 5] {
+            if i == 1 {
+                menu = menu.child(t.meta("Categories"))
             }
-            menu = menu.child(t.button(
-                name,
-                name,
-                !p.add && p.folder.is_none() && p.filter == i as i32,
+            menu = menu.child(t.option(
+                TYPES[i],
+                TYPES[i],
+                super::icons::TYPES[i],
+                p.folder.is_none() && p.filter == i as i32,
                 move |s| {
-                    if s.popup.add {
-                        edit(s, i as i32, None)
-                    } else {
-                        s.popup.filter = i as i32;
-                        s.popup.folder = None;
-                        s.popup.filters = false;
-                        s.popup.actions = None
-                    }
+                    s.popup.filter = i as i32;
+                    s.popup.folder = None;
+                    s.popup.filters = false;
+                    s.popup.actions = None;
+                    s.popup.cursor = None;
                 },
-            ))
+            ));
         }
-        if p.filters {
-            menu = menu.child(t.meta("My folders"));
-            for f in &s.folders {
-                let id = f.id.clone();
-                menu = menu.child(t.button(
-                    &format!("folder-{id}"),
-                    f.name(),
-                    p.folder.as_ref() == Some(&id),
-                    move |s| {
-                        s.popup.folder = Some(id.clone());
-                        s.popup.filter = 0;
-                        s.popup.filters = false;
-                        s.popup.actions = None;
-                    },
-                ));
-            }
+        menu = menu.child(t.meta("My folders"));
+        for f in &s.folders {
+            let id = f.id.clone();
+            menu = menu.child(t.option(
+                &format!("folder-{id}"),
+                f.name(),
+                &super::icons::FOLDER,
+                p.folder.as_ref() == Some(&id),
+                move |s| {
+                    s.popup.folder = Some(id.clone());
+                    s.popup.filter = 0;
+                    s.popup.filters = false;
+                    s.popup.actions = None;
+                    s.popup.cursor = None;
+                },
+            ));
         }
-        menu.child(t.button("cancel", "Cancel", false, |s| {
-            s.popup.filters = false;
-            s.popup.add = false
-        }))
+        menu
     } else if p.tab == 1 || p.tab == 3 {
-        super::ui::tools(s, &t, if p.tab == 1 { 1 } else { 2 }, true)
+        super::tools::view(s, &t, if p.tab == 1 { 1 } else { 2 }, true)
     } else if let Some(i) = p.detail.filter(|i| *i < s.items.len()) {
         details(s, &t, i)
     } else {
         results(s, &t)
     };
     panel = panel.child(content);
+    if s.cached {
+        panel = panel.child(super::ui::cached(&t))
+    }
     if !s.message.is_empty() {
         panel = panel.child(row().px(12.).py(6.).child(status(s, &t)))
     }
@@ -327,6 +339,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(t.meta(name).color(color))
                 .on_press(move |s: &mut State| {
                     s.touch();
+                    if i == 1 {
+                        s.generate()
+                    } else {
+                        s.generated.clear_and_hide();
+                        s.show_generated = false
+                    }
                     s.popup = Panel {
                         tab: i,
                         filter: if i == 2 { 7 } else { 0 },
@@ -392,11 +410,17 @@ fn results(s: &State, t: &Theme) -> El {
             });
             last = Some(item.favorite);
         }
-        let sub = if item.get("username").is_empty() {
+        let sub = if item.kind == 5 && !item.get("keyFingerprint").is_empty() {
+            item.get("keyFingerprint")
+        } else if item.get("username").is_empty() {
             TYPES[item.kind as usize]
         } else {
             item.get("username")
         };
+        if p.filter == 7 {
+            list = list.child(super::tools::code(s, t, i, p.cursor == Some(i)));
+            continue;
+        }
         let line = row()
             .items_center()
             .gap(6.)
@@ -409,7 +433,7 @@ fn results(s: &State, t: &Theme) -> El {
                 t.bg
             })
             .hover_fill(t.hover)
-            .child(super::icons::badge(item, 32.))
+            .child(super::icons::badge(s, item, 32.))
             .child(
                 col()
                     .key(format!("match-{i}"))
@@ -455,9 +479,10 @@ fn results(s: &State, t: &Theme) -> El {
         if p.actions == Some(i) {
             for k in item.fields.keys().filter(|k| !item.get(k).is_empty()) {
                 let field = k.clone();
-                list = list.child(t.button(
+                list = list.child(t.option(
                     &format!("copy-{i}-{k}"),
                     &format!("Copy {}", caption(k)),
+                    &super::icons::COPY,
                     false,
                     move |s| {
                         s.copy_field(i, &field);

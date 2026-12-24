@@ -62,12 +62,10 @@ glyph!(
     "M3 18l12-12 3 3L6 21z M12 9l3 3 M6 3v5 M3.5 5.5h5 M19 14v6 M16 17h6"
 );
 glyph!(ARROW, "M6 18L18 6 M7 6h11v11");
-glyph!(CODE, "M7 7l-5 5 5 5 M17 7l5 5-5 5 M14 4l-4 16");
-glyph!(
-    MAIL,
-    "M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2 M3 7l9 6 9-6"
-);
-glyph!(CLOUD, "M7 19a5 5 0 0 1-1-10a7 7 0 0 1 13 2a4 4 0 0 1-1 8z");
+glyph!(CHECK, "M4 12l5 5L20 6");
+glyph!(CLOSE, "M6 6l12 12 M18 6L6 18");
+glyph!(EXIT, "M10 4H4v16h6 M10 12h11 M16 7l5 5-5 5");
+
 glyph!(SEARCH, "M17 10a7 7 0 1 1-14 0a7 7 0 1 1 14 0 M15 15l6 6");
 glyph!(
     TRASH,
@@ -78,33 +76,33 @@ pub const TYPES: [&Icon; 9] = [
     &GRID, &KEY, &NOTE, &CARD, &PERSON, &TERMINAL, &STAR, &CLOCK, &TRASH,
 ];
 
-// Use only local artwork. A vault must never fetch favicons for saved domains.
-pub fn badge(item: &crate::bitwarden::Item, size: f32) -> rune::El {
+pub fn badge(s: &super::State, item: &crate::bitwarden::Item, size: f32) -> rune::El {
     use rune::{Color, TextStyle, icon, row, text};
     let name = item.get("name");
+    if let Some(pic) = s.icons.get(item) {
+        return row()
+            .size(size, size)
+            .center()
+            .radius(size * 0.25)
+            .fill(Color::WHITE)
+            .child(rune::el().size(size * 0.78, size * 0.78).pixels(pic));
+    }
     let (tone, glyph) = if item.kind == 1 {
-        let url = url::Url::parse(item.get("uri")).ok();
-        let domain = url.as_ref().and_then(url::Url::domain).unwrap_or_default();
-        match domain.strip_prefix("www.").unwrap_or(domain) {
-            "github.com" | "gitlab.com" | "bitbucket.org" => (0x414458, Some(&CODE)),
-            "icloud.com" | "dropbox.com" => (0x1679d3, Some(&CLOUD)),
-            "mail.proton.me" | "mail.google.com" | "outlook.live.com" => (0x7253cf, Some(&MAIL)),
-            _ => {
-                let palette = [0x5164ce, 0xbd5264, 0x098575, 0x9357bc, 0xb35c2c, 0x3977bc];
-                let index = name
-                    .bytes()
-                    .fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
-                (palette[index % palette.len()], None)
-            }
-        }
+        let palette = [0x5164ce, 0xbd5264, 0x098575, 0x9357bc, 0xb35c2c, 0x3977bc];
+        let index = name
+            .bytes()
+            .fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
+        (palette[index % palette.len()], None)
     } else {
-        let tone = match item.kind {
-            2 => 0xb27617,
-            3 => 0x326eba,
-            4 => 0x138578,
-            _ => 0x7253bf,
-        };
-        (tone, Some(TYPES[item.kind as usize]))
+        (
+            match item.kind {
+                2 => 0xb27617,
+                3 => 0x326eba,
+                4 => 0x138578,
+                _ => 0x7253bf,
+            },
+            Some(TYPES[item.kind as usize]),
+        )
     };
     let mark = match glyph {
         Some(symbol) => icon(symbol, size * 0.58),
