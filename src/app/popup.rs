@@ -94,6 +94,8 @@ pub fn install(app: &mut App<State>) -> Option<Arc<Mutex<Option<Tray>>>> {
                             "find"
                         } else if s.step != 0 {
                             "code"
+                        } else if s.saved.is_some() {
+                            "password"
                         } else {
                             "email"
                         },
@@ -107,6 +109,8 @@ pub fn install(app: &mut App<State>) -> Option<Arc<Mutex<Option<Tray>>>> {
                 }
                 s.popup = Panel::default();
                 s.generated.clear_and_hide();
+                s.new_pin.clear_and_hide();
+                s.confirm_pin.clear_and_hide();
                 if s.account.is_none() && !s.busy() && s.step == 0 {
                     s.password.clear_and_hide()
                 }

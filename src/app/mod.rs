@@ -65,7 +65,7 @@ pub fn run() {
             }),
         ],
         on_key: Some(key),
-        ..AppSpec::new("vault", (1080., 710.), State::new, ui::view)
+        ..AppSpec::new("vault", (1080., 710.), State::startup, ui::view)
     })
     .accessory()
     .keep_running()
@@ -82,6 +82,8 @@ pub fn run() {
             s.lock()
         }
         s.reveal = None;
+        s.new_pin.clear_and_hide();
+        s.confirm_pin.clear_and_hide();
         s.generated.clear_and_hide();
         s.password.clear_and_hide();
         s.code.clear_and_hide();

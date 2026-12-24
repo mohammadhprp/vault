@@ -39,6 +39,12 @@ pub struct State {
     pub logo: Pixels,
     pub email: TextEdit,
     pub password: SecretInput,
+    pub saved: Option<bitwarden::Saved>,
+    pub pin: Option<bitwarden::Pin>,
+    pub use_pin: bool,
+    pub new_pin: SecretInput,
+    pub confirm_pin: SecretInput,
+    pin_attempts: u8,
     pub code: SecretInput,
     pub eu: bool,
     pub step: i32,
@@ -74,6 +80,12 @@ impl State {
             logo: Pixels::from_rgba(pic.width, pic.height, pic.rgba),
             email: TextEdit::new(""),
             password: SecretInput::empty(),
+            saved: None,
+            pin: None,
+            use_pin: false,
+            new_pin: SecretInput::empty(),
+            confirm_pin: SecretInput::empty(),
+            pin_attempts: 0,
             code: SecretInput::empty(),
             eu: false,
             step: 0,
@@ -101,6 +113,60 @@ impl State {
             copy: None,
         }
     }
+    pub fn startup() -> Self {
+        let mut s = Self::new();
+        if !std::env::args().skip(1).any(|a| a.starts_with("--")) {
+            match bitwarden::Saved::load() {
+                Ok(Some(saved)) => {
+                    s.eu = saved.eu();
+                    s.email = TextEdit::new(saved.email());
+                    s.saved = Some(saved);
+                }
+                Err(message) => s.message = message,
+                _ => {}
+            }
+        }
+        s
+    }
+    pub fn sign_out(&mut self) {
+        self.lock();
+        self.disable_pin();
+        if let Err(message) = bitwarden::Saved::forget() {
+            self.message = message;
+            return;
+        }
+        self.saved = None;
+        self.email = TextEdit::new("");
+    }
+    pub fn disable_pin(&mut self) {
+        self.pin = None;
+        self.use_pin = false;
+        self.new_pin.clear_and_hide();
+        self.confirm_pin.clear_and_hide();
+    }
+    pub fn enable_pin(&mut self) {
+        let Some(account) = &self.account else { return };
+        let pin = self.new_pin.expose_secret(|v| SecretString::from(v));
+        let valid = self.confirm_pin.expose_secret(|v| {
+            (6..=12).contains(&v.len())
+                && v.bytes().all(|b| b.is_ascii_digit())
+                && v == openwarden::ExposeSecret::expose_secret(&pin)
+        });
+        self.new_pin.clear_and_hide();
+        self.confirm_pin.clear_and_hide();
+        if !valid {
+            self.message = "Enter the same 6–12 digits twice.";
+            return;
+        }
+        match account.set_pin(&pin) {
+            Ok(pin) => {
+                self.pin = Some(pin);
+                self.pin_attempts = 0;
+                self.message = "";
+            }
+            Err(message) => self.message = message,
+        }
+    }
     pub fn touch(&mut self) {
         if core::expired(now().saturating_sub(self.last), self.minutes) {
             self.lock()
@@ -111,6 +177,9 @@ impl State {
         self.pending.is_some()
     }
     pub fn lock(&mut self) {
+        self.new_pin.clear_and_hide();
+        self.confirm_pin.clear_and_hide();
+        self.use_pin = self.pin.is_some();
         self.popup = Default::default();
         self.pending = None;
         self.account = None;
@@ -160,6 +229,20 @@ impl State {
                     self.message = "";
                 }
                 Ok(Response::Loaded(account, items, folders)) => {
+                    self.message = "";
+                    self.pin_attempts = 0;
+                    if self.account.is_none() {
+                        self.saved = account.saved.clone();
+                        if let Some(saved) = &self.saved {
+                            self.eu = saved.eu();
+                            self.email = TextEdit::new(saved.email());
+                            if let Err(message) = saved.store() {
+                                self.message = message
+                            }
+                        } else {
+                            self.message = "No refresh token. Sign in again after locking."
+                        }
+                    }
                     if self
                         .folder
                         .as_ref()
@@ -176,7 +259,6 @@ impl State {
                     self.password.clear_and_hide();
                     self.code.clear_and_hide();
                     self.step = 0;
-                    self.message = "";
                 }
                 Err(message) => {
                     self.message = message;
@@ -197,6 +279,28 @@ impl State {
     }
     pub fn login(&mut self) {
         if self.busy() {
+            return;
+        }
+        if let Some(saved) = self.saved.clone() {
+            if self.password.is_empty() {
+                self.message = if self.use_pin {
+                    "Enter your PIN."
+                } else {
+                    "Enter your master password."
+                };
+                return;
+            }
+            let pin = if self.use_pin { self.pin.clone() } else { None };
+            if pin.is_some() {
+                self.pin_attempts += 1;
+                if self.pin_attempts >= 5 {
+                    self.disable_pin()
+                }
+            }
+            let password = self.password.expose_secret(|v| SecretString::from(v));
+            self.password.clear_and_hide();
+            self.message = "Unlocking…";
+            self.run(move || saved.resume(password, pin));
             return;
         }
         let email = self.email.text.trim().to_lowercase();

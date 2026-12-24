@@ -1,8 +1,6 @@
 use super::{State, editor, icons, state::now, theme::Theme};
 use crate::{bitwarden::Change, core, otp};
-use rune::{
-    Color, Cx, El, ScrollSpec, TextEdit, TextStyle, col, el, row, secret_input, text, text_input,
-};
+use rune::{Color, Cx, El, ScrollSpec, TextStyle, col, el, row, secret_input, text, text_input};
 
 pub(super) const TYPES: [&str; 9] = [
     "All items",
@@ -83,7 +81,21 @@ pub(super) fn login(s: &State, t: &Theme) -> El {
         .border(1., t.border)
         .child(art.child(logo(s, 108.)));
     let style = TextStyle::new(13., 400.);
-    if s.step == 0 {
+    if let Some(saved) = &s.saved {
+        let label = if s.use_pin { "PIN" } else { "Master password" };
+        panel = panel
+            .child(t.title("Unlock vault"))
+            .child(t.meta(saved.email()))
+            .child(
+                t.field(
+                    secret_input(&s.password, style)
+                        .key("password")
+                        .label(label)
+                        .placeholder(label, t.muted)
+                        .on_secret_edit(|s: &mut State| &mut s.password),
+                ),
+            );
+    } else if s.step == 0 {
         panel = panel
             .child(t.title("Sign in to vault"))
             .child(t.meta("Connect your personal Bitwarden account."))
@@ -152,12 +164,43 @@ pub(super) fn login(s: &State, t: &Theme) -> El {
         panel = panel.child(
             t.button(
                 "submit",
-                if s.step == 0 { "Sign in" } else { "Verify" },
+                if s.saved.is_some() {
+                    "Unlock"
+                } else if s.step == 0 {
+                    "Sign in"
+                } else {
+                    "Verify"
+                },
                 true,
                 State::login,
             )
             .w_full(),
         )
+    }
+    if s.saved.is_some() && !s.busy() {
+        let mut actions = row().items_center().gap(8.);
+        if s.pin.is_some() {
+            actions = actions.child(t.button(
+                "switch-unlock",
+                if s.use_pin {
+                    "Use master password"
+                } else {
+                    "Use PIN"
+                },
+                false,
+                |s| {
+                    s.use_pin = !s.use_pin;
+                    s.password.clear_and_hide();
+                    s.message = "";
+                },
+            ));
+        }
+        panel = panel.child(actions.child(space()).child(t.button(
+            "forget",
+            "Sign out",
+            false,
+            State::sign_out,
+        )));
     }
     if !s.message.is_empty() {
         panel = panel.child(status(s, t))
@@ -440,7 +483,14 @@ fn detail(s: &State, t: &Theme) -> El {
 }
 
 pub(super) fn tools(s: &State, t: &Theme, page: i32, popup: bool) -> El {
-    let mut pane = col().grow(1.).padding(24.).gap(16.);
+    let mut pane = col()
+        .grow(1.)
+        .min_h(0.)
+        .padding(24.)
+        .gap(14.)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        });
     if page == 3 {
         pane = pane.child(t.title("New item"));
         for (i, label) in TYPES.iter().enumerate().take(6).skip(1) {
@@ -501,14 +551,41 @@ pub(super) fn tools(s: &State, t: &Theme, page: i32, popup: bool) -> El {
                 move |s| s.minutes = n,
             ))
         }
+        pane = pane.child(options);
+        if s.saved.is_some() {
+            pane = pane
+                .child(t.label("PIN unlock"))
+                .child(t.meta("Master password required after restarting vault."));
+            if s.pin.is_some() {
+                pane =
+                    pane.child(t.button("disable-pin", "Disable PIN", false, State::disable_pin));
+            } else {
+                let style = TextStyle::new(13., 400.);
+                pane = pane
+                    .child(
+                        t.field(
+                            secret_input(&s.new_pin, style)
+                                .key("new-pin")
+                                .label("New PIN")
+                                .placeholder("New PIN · 6–12 digits", t.muted)
+                                .on_secret_edit(|s: &mut State| &mut s.new_pin),
+                        ),
+                    )
+                    .child(
+                        t.field(
+                            secret_input(&s.confirm_pin, style)
+                                .key("confirm-pin")
+                                .label("Confirm PIN")
+                                .placeholder("Confirm PIN", t.muted)
+                                .on_secret_edit(|s: &mut State| &mut s.confirm_pin),
+                        ),
+                    )
+                    .child(t.button("enable-pin", "Enable PIN", false, State::enable_pin));
+            }
+        }
         pane = pane
-            .child(options)
             .child(t.button("sync", "Sync now", false, |s| s.sync(None)))
-            .child(t.button("logout", "Sign out", false, |s| {
-                s.lock();
-                s.email = TextEdit::new("")
-            }))
-            .child(logo(s, 80.))
+            .child(t.button("logout", "Sign out", false, State::sign_out))
             .child(t.meta("vault 0.1.0   ·   Blood + Rune"));
     }
     if popup {

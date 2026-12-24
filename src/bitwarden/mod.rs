@@ -1,10 +1,12 @@
 mod items;
+mod session;
 use crate::core;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 pub use items::{Change, Folder, Item};
 use openwarden::{EncString, ExposeSecret, Kdf, KdfPolicy, MasterKey, SecretString, SymmetricKey};
 use reqwest::blocking::Client;
 use serde_json::{Value, json};
+pub use session::{Pin, Saved};
 use std::{path::PathBuf, time::Duration};
 
 pub type Result<T> = std::result::Result<T, &'static str>;
@@ -16,6 +18,7 @@ pub struct Account {
     api: String,
     token: SecretString,
     key: SymmetricKey,
+    pub saved: Option<Saved>,
 }
 pub enum Response {
     Verify(i32),
@@ -70,6 +73,37 @@ fn challenge(body: &Value) -> i32 {
     core::challenge(&message, providers)
 }
 
+fn client() -> Result<Client> {
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(
+        "bitwarden-client-name",
+        reqwest::header::HeaderValue::from_static("desktop"),
+    );
+    headers.insert(
+        "bitwarden-client-version",
+        reqwest::header::HeaderValue::from_static(env!("CARGO_PKG_VERSION")),
+    );
+    Client::builder()
+        .default_headers(headers)
+        .https_only(true)
+        .connect_timeout(Duration::from_secs(12))
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(40))
+        .user_agent("vault/0.1.0 (macOS)")
+        .build()
+        .map_err(|_| NETWORK)
+}
+fn kdf(pre: &Value) -> Result<Kdf> {
+    Kdf::from_wire(
+        number(pre, "kdf")
+            .and_then(|n| n.try_into().ok())
+            .ok_or(FORMAT)?,
+        number(pre, "kdfIterations").ok_or(FORMAT)?,
+        number(pre, "kdfMemory"),
+        number(pre, "kdfParallelism"),
+    )
+    .map_err(|_| FORMAT)
+}
 pub fn login(
     email: String,
     password: SecretString,
@@ -80,24 +114,7 @@ pub fn login(
     let domain = if eu { "bitwarden.eu" } else { "bitwarden.com" };
     let api = format!("https://api.{domain}");
     let identity = format!("https://identity.{domain}");
-    let mut headers = reqwest::header::HeaderMap::new();
-    headers.insert(
-        "bitwarden-client-name",
-        reqwest::header::HeaderValue::from_static("desktop"),
-    );
-    headers.insert(
-        "bitwarden-client-version",
-        reqwest::header::HeaderValue::from_static(env!("CARGO_PKG_VERSION")),
-    );
-    let client = Client::builder()
-        .default_headers(headers)
-        .https_only(true)
-        .connect_timeout(Duration::from_secs(12))
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(40))
-        .user_agent("vault/0.1.0 (macOS)")
-        .build()
-        .map_err(|_| NETWORK)?;
+    let client = client()?;
     let pre: Value = client
         .post(format!("{identity}/accounts/prelogin"))
         .json(&json!({"email":email}))
@@ -106,15 +123,7 @@ pub fn login(
         .map_err(|_| "Cannot reach Bitwarden prelogin.")?
         .json()
         .map_err(|_| FORMAT)?;
-    let kdf = Kdf::from_wire(
-        number(&pre, "kdf")
-            .and_then(|n| n.try_into().ok())
-            .ok_or(FORMAT)?,
-        number(&pre, "kdfIterations").ok_or(FORMAT)?,
-        number(&pre, "kdfMemory"),
-        number(&pre, "kdfParallelism"),
-    )
-    .map_err(|_| FORMAT)?;
+    let kdf = kdf(&pre)?;
     let master = MasterKey::derive(&password, &email, &kdf, &KdfPolicy::default())
         .map_err(|_| "Account key settings outside supported limits.")?;
     let hash = master.password_hash(&password);
@@ -183,7 +192,12 @@ pub fn login(
         .and_then(|v| v.decrypt_key(&master.stretch()))
         .map_err(|_| CRYPTO)?;
     let token = SecretString::from(body["access_token"].as_str().ok_or(FORMAT)?);
+    let saved = body["refresh_token"]
+        .as_str()
+        .map(|refresh| Saved::new(&email, eu, &pre, wrapped, refresh, &key))
+        .transpose()?;
     std::sync::Arc::new(Account {
+        saved,
         client,
         api,
         key,

@@ -2414,6 +2414,7 @@ dependencies = [
  "rand",
  "reqwest",
  "rune",
+ "security-framework",
  "serde_json",
  "totp-rs",
  "url",
