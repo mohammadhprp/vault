@@ -3,7 +3,7 @@ use super::{
     theme::Theme,
     ui::{TYPES, login, space, status},
 };
-use crate::{core, otp};
+use crate::core;
 use rune::{
     App, Cx, El, Key, KeyEvent, ScrollSpec, SharedWindowSpec, TextEdit, TextStyle, Tray, TrayEvent,
     TrayIcon, TrayItem, TraySpec, Tx, WindowOptions, col, row, text_input,
@@ -19,6 +19,7 @@ pub struct Panel {
     folder: Option<String>,
     pub(super) tab: usize,
     pub(super) detail: Option<usize>,
+    pub(super) reveal: Option<(usize, String)>,
     actions: Option<usize>,
     cursor: Option<usize>,
     filters: bool,
@@ -34,7 +35,10 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             s.popup.editing = false
         }
         Key::Escape if s.popup.actions.is_some() => s.popup.actions = None,
-        Key::Escape if s.popup.detail.is_some() => s.popup.detail = None,
+        Key::Escape if s.popup.detail.is_some() => {
+            s.popup.detail = None;
+            s.popup.reveal = None
+        }
         Key::Escape if s.popup.filters || s.popup.add => {
             s.popup.filters = false;
             s.popup.add = false
@@ -510,60 +514,22 @@ pub fn caption(field: &str) -> &str {
 }
 
 fn details(s: &State, t: &Theme, i: usize) -> El {
-    let item = &s.items[i];
-    let mut pane = col()
+    let pane = col()
+        .key("detail-scroll")
         .grow(1.)
         .min_h(0.)
-        .padding(16.)
-        .gap(10.)
+        .padding(14.)
+        .gap(8.)
         .scroll(ScrollSpec {
             stick_bottom: false,
-        })
-        .child(
-            row()
-                .items_center()
-                .child(t.button("back", "‹  Back", false, |s| s.popup.detail = None))
-                .child(space())
-                .child(t.button("edit", "Edit", false, move |s| {
-                    if let Some(item) = s.items.get(i) {
-                        edit(s, item.kind, Some(i))
-                    }
-                })),
-        )
-        .child(t.title(item.get("name")));
-    for (k, v) in &item.fields {
-        if k == "name" {
-            continue;
-        }
-        let display = if k == "totp" {
-            otp::generate(item.get(k), super::state::now())
-                .map_or("Invalid code".into(), |(code, sec)| {
-                    format!("{code}   {sec}s")
-                })
-        } else if core::sensitive(k) {
-            "••••••••••".into()
-        } else {
-            openwarden::ExposeSecret::expose_secret(v).to_string()
-        };
-        let field = k.clone();
-        pane = pane.child(
-            row()
-                .padding(10.)
-                .radius(8.)
-                .fill(t.panel)
-                .items_center()
-                .child(
-                    col()
-                        .grow(1.)
-                        .min_w(0.)
-                        .gap(4.)
-                        .child(t.meta(caption(k)))
-                        .child(t.label(&display)),
-                )
-                .child(t.button(&format!("copy-{k}"), "Copy", false, move |s| {
-                    s.copy_field(i, &field)
-                })),
-        );
-    }
-    pane
+        });
+    col()
+        .key("item-detail")
+        .grow(1.)
+        .min_h(0.)
+        .child(row().px(8.).child(t.button("back", "‹  Back", false, |s| {
+            s.popup.detail = None;
+            s.popup.reveal = None
+        })))
+        .child(super::ui::item_view(s, t, i, pane, true))
 }

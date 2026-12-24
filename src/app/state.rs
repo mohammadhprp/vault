@@ -25,6 +25,9 @@ struct Copy {
 }
 impl Drop for Copy {
     fn drop(&mut self) {
+        if cfg!(test) {
+            return;
+        }
         use openwarden::ExposeSecret;
         if let Ok(mut pb) = Clipboard::new()
             && let Ok(text) = pb.get_text()
@@ -395,10 +398,18 @@ impl State {
             return;
         }
         self.run(move || {
-            if let Some(change) = change {
+            if let Some(change) = &change {
                 account.change(change)?
             }
-            account.sync()
+            let response = account.sync()?;
+            if let Some(Change::Save(expected)) = change
+                && !expected.raw["id"].is_null()
+                && let Response::Loaded(_, items, ..) = &response
+                && !items.iter().any(|actual| expected.matches_edit(actual))
+            {
+                return Err("Edit not confirmed. Check the item in Bitwarden.");
+            }
+            Ok(response)
         });
     }
     pub fn results(&self) -> Vec<usize> {
@@ -483,9 +494,10 @@ impl State {
             return;
         }
         self.copy = None;
-        if Clipboard::new()
-            .and_then(|mut pb| pb.set().exclude_from_history().text(value.as_str()))
-            .is_ok()
+        if cfg!(test)
+            || Clipboard::new()
+                .and_then(|mut pb| pb.set().exclude_from_history().text(value.as_str()))
+                .is_ok()
         {
             self.copy = Some(Copy {
                 at: now(),
@@ -495,5 +507,10 @@ impl State {
         } else {
             self.message = "Clipboard unavailable."
         }
+    }
+    #[cfg(test)]
+    pub fn copied(&self) -> Option<&str> {
+        use openwarden::ExposeSecret;
+        self.copy.as_ref().map(|copy| copy.value.expose_secret())
     }
 }

@@ -1,4 +1,4 @@
-use super::{State, theme::Theme};
+use super::{State, icons, theme::Theme, ui::space};
 use crate::{
     bitwarden::{Change, Item},
     core,
@@ -23,7 +23,9 @@ impl State {
             self.message = "Sync before editing.";
             return;
         }
-        if self.busy() || self.account.is_none() {
+        if self.busy()
+            || (self.account.is_none() && !(cfg!(debug_assertions) && !self.items.is_empty()))
+        {
             return;
         }
         let Some((_, names)) = core::schema(kind) else {
@@ -61,9 +63,9 @@ impl State {
                 .collect(),
         });
     }
-    fn save(&mut self) {
+    pub fn save(&mut self) {
         let Some(e) = &self.editor else { return };
-        if e.fields[0].1.is_empty() {
+        if e.fields[0].1.expose_secret(|value| value.trim().is_empty()) {
             self.message = "Enter a name.";
             return;
         }
@@ -82,116 +84,271 @@ impl State {
         self.sync(Some(Change::Save(item)));
     }
 }
+pub fn title(key: &str) -> String {
+    match key {
+        "name" => "Item name".into(),
+        "uri" => "Website".into(),
+        "totp" => "Verification code".into(),
+        "keyFingerprint" => "Fingerprint".into(),
+        "ssn" => "Social Security number".into(),
+        "code" => "Security code".into(),
+        "expMonth" => "Expiry month".into(),
+        "expYear" => "Expiry year".into(),
+        _ => {
+            let mut result = String::new();
+            for (i, c) in key.chars().enumerate() {
+                if i == 0 {
+                    result.extend(c.to_uppercase())
+                } else {
+                    if c.is_ascii_uppercase() {
+                        result.push(' ')
+                    }
+                    result.push(c.to_ascii_lowercase())
+                }
+            }
+            result
+        }
+    }
+}
+
+fn folder(e: &Editor, t: &Theme, s: &State) -> El {
+    let id = e.raw["folderId"].as_str().unwrap_or_default();
+    let mut group = col().gap(2.).radius(8.).fill(t.side);
+    group = group.child(
+        row()
+            .key("choose-folder")
+            .role("button")
+            .label("Choose folder")
+            .focusable(true)
+            .items_center()
+            .min_h(34.)
+            .px(10.)
+            .gap(8.)
+            .radius(8.)
+            .hover_fill(t.hover)
+            .child(rune::icon(&icons::FOLDER, 16.).color(t.accent))
+            .child(t.meta("Folder"))
+            .child(space())
+            .child(t.label(s.folder_name(id)).min_w(0.))
+            .child(rune::icon(&icons::DOWN, 14.).color(t.muted))
+            .on_press(|s: &mut State| {
+                s.touch();
+                if let Some(e) = &mut s.editor {
+                    e.choosing_folder = !e.choosing_folder
+                }
+            }),
+    );
+    if e.choosing_folder {
+        for f in &s.folders {
+            let target = f.id.clone();
+            group = group.child(t.option(
+                &format!("assign-{target}"),
+                f.name(),
+                &icons::FOLDER,
+                target == id,
+                move |s| {
+                    if let Some(e) = &mut s.editor {
+                        e.raw["folderId"] = if target.is_empty() {
+                            Value::Null
+                        } else {
+                            json!(target)
+                        };
+                        e.choosing_folder = false
+                    }
+                },
+            ))
+        }
+    }
+    group
+}
+
+fn field(t: &Theme, i: usize, key: &str, value: &SecretInput) -> El {
+    let multiline = matches!(key, "notes" | "privateKey");
+    let label = if key == "totp" {
+        "Authenticator key".into()
+    } else {
+        title(key)
+    };
+    let hint = match key {
+        "name" => "Required",
+        "uri" => "https://example.com",
+        "totp" => "Setup key or otpauth:// link",
+        "notes" => "Add a note…",
+        "username" => "Email or username",
+        _ => "",
+    };
+    let input = secret_input(value, TextStyle::new(13., 400.))
+        .on_key_preview(move |s: &mut State, event, _| {
+            if event.key != rune::Key::Command('c') {
+                return false;
+            }
+            let Some((_, v)) = s.editor.as_ref().and_then(|e| e.fields.get(i)) else {
+                return false;
+            };
+            if !v.is_revealed() || !v.has_selection() {
+                return false;
+            }
+            let (a, b) = v.selection_range();
+            if let Some(text) = v.expose_secret(|v| v.get(a..b).map(str::to_owned)) {
+                s.copy(text)
+            }
+            true
+        })
+        .key(format!("field-{i}"))
+        .label(label.clone())
+        .placeholder(hint, t.muted)
+        .on_secret_edit_opt(move |s: &mut State| {
+            Some(&mut s.editor.as_mut()?.fields.get_mut(i)?.1)
+        });
+    let height = if multiline { 92. } else { 34. };
+    let input = if multiline {
+        input.py(8.).wrap_anywhere()
+    } else {
+        input.single_line().align_y(rune::Align::Center)
+    };
+    let mut line = row()
+        .items_center()
+        .min_h(height)
+        .radius(8.)
+        .fill(t.input)
+        .border(1., t.border)
+        .child(
+            (if multiline { input } else { input.h(height) })
+                .px(10.)
+                .min_h(height)
+                .min_w(0.)
+                .grow(1.)
+                .color(t.ink),
+        );
+    if key == "password" {
+        line = line.child(t.icon_button(
+            "generate",
+            "Generate a new password",
+            &icons::WAND,
+            move |s| {
+                s.generate();
+                if let Some(e) = &mut s.editor {
+                    e.fields[i].1 = s
+                        .generated
+                        .expose_secret(|v| SecretInput::new(v.to_owned()))
+                }
+                s.generated.clear_and_hide();
+            },
+        ));
+    }
+    if core::sensitive(key) && key != "notes" {
+        let shown = value.is_revealed();
+        line = line.child(t.icon_button(
+            &format!("show-{i}"),
+            &format!("{} {label}", if shown { "Hide" } else { "Show" }),
+            if shown { &icons::HIDE } else { &icons::EYE },
+            move |s| {
+                if let Some(e) = &mut s.editor {
+                    use rune::SecretVisibility::*;
+                    e.fields[i]
+                        .1
+                        .set_visibility(if shown { Hidden } else { Revealed });
+                }
+            },
+        ));
+    }
+    col()
+        .gap(5.)
+        .min_h(height + 21.)
+        .child(t.meta(&label))
+        .child(line)
+}
+
 pub fn view(e: &Editor, t: &Theme, s: &State) -> El {
+    let kind = match e.kind {
+        1 => "login",
+        2 => "secure note",
+        3 => "card",
+        4 => "identity",
+        _ => "SSH key",
+    };
+    let verb = if e.raw["id"].is_null() { "New" } else { "Edit" };
+    let header = row()
+        .items_center()
+        .min_h(50.)
+        .gap(10.)
+        .px(16.)
+        .child(rune::icon(icons::TYPES[e.kind as usize], 19.).color(t.accent))
+        .child(t.title(&format!("{verb} {kind}")))
+        .child(space())
+        .child(
+            row()
+                .key("favorite")
+                .role("button")
+                .label("Favorite")
+                .focusable(true)
+                .gap(5.)
+                .items_center()
+                .h(30.)
+                .px(8.)
+                .radius(8.)
+                .hover_fill(t.hover)
+                .child(rune::icon(&icons::STAR, 17.).color(if e.favorite {
+                    t.warning
+                } else {
+                    t.muted
+                }))
+                .child(t.meta(if e.favorite { "Favorited" } else { "Favorite" }))
+                .on_press(|s: &mut State| {
+                    s.touch();
+                    if let Some(e) = &mut s.editor {
+                        e.favorite = !e.favorite
+                    }
+                }),
+        );
     let mut list = col()
         .key("edit-fields")
         .grow(1.)
         .min_h(0.)
-        .gap(8.)
         .scroll(ScrollSpec {
             stick_bottom: false,
         });
+    let mut fields = col().padding(16.).gap(12.);
     for (i, (key, value)) in e.fields.iter().enumerate() {
-        let mut input = secret_input(value, TextStyle::new(13., 400.))
-            .key(format!("field-{i}"))
-            .label(key.clone())
-            .on_secret_edit_opt(move |s: &mut State| {
-                Some(&mut s.editor.as_mut()?.fields.get_mut(i)?.1)
-            });
-        if !core::sensitive(key) {
-            input = input.placeholder("Enter value", t.muted)
-        }
-        let height = if matches!(key.as_str(), "privateKey" | "notes") {
-            96.
-        } else {
-            32.
-        };
-        let control = if height > 32. {
-            t.input_box(input).h(height).py(8.)
-        } else {
-            t.field(input)
-        };
-        list = list.child(t.meta(key)).child(control);
+        fields = fields.child(field(t, i, key, value));
         if key == "name" {
-            let id = e.raw["folderId"].as_str().unwrap_or_default();
-            list = list.child(t.meta("Folder")).child(t.button(
-                "choose-folder",
-                &format!("{}  ▾", s.folder_name(id)),
-                false,
-                |s| {
-                    if let Some(e) = &mut s.editor {
-                        e.choosing_folder = !e.choosing_folder
-                    }
-                },
-            ));
-            if e.choosing_folder {
-                for f in &s.folders {
-                    let target = f.id.clone();
-                    list = list.child(t.option(
-                        &format!("assign-{target}"),
-                        f.name(),
-                        &super::icons::FOLDER,
-                        target == id,
-                        move |s| {
-                            if let Some(e) = &mut s.editor {
-                                e.raw["folderId"] = if target.is_empty() {
-                                    Value::Null
-                                } else {
-                                    json!(target)
-                                };
-                                e.choosing_folder = false;
-                            }
-                        },
-                    ));
-                }
-            }
-        }
-        if key == "password" {
-            list = list.child(t.option(
-                "generate",
-                "Generate new password",
-                &super::icons::WAND,
-                false,
-                move |s| {
-                    s.generate();
-                    if let Some(editor) = &mut s.editor {
-                        editor.fields[i].1 = s
-                            .generated
-                            .expose_secret(|v| SecretInput::new(v.to_owned()));
-                    }
-                },
-            ));
+            fields = fields.child(folder(e, t, s))
         }
     }
-    col()
+    list = list.child(fields);
+    let mut footer = row()
+        .items_center()
+        .min_h(54.)
+        .px(16.)
+        .gap(8.)
+        .fill(t.side)
+        .child(space());
+    if s.busy() {
+        footer = footer.child(t.meta("Saving…"))
+    } else {
+        footer = footer
+            .child(t.button("cancel", "Cancel", false, |s| {
+                s.editor = None;
+                s.popup.editing = false;
+                s.message = ""
+            }))
+            .child(t.button("save", "Save", true, State::save).px(20.));
+    }
+    let form = col()
+        .key("item-editor")
         .grow(1.)
-        .h_full()
-        .padding(20.)
-        .gap(12.)
-        .child(t.title(if e.raw["id"].is_null() {
-            "New item"
-        } else {
-            "Edit item"
-        }))
+        .min_h(0.)
+        .min_w(0.)
+        .child(header)
         .child(list)
-        .child(
-            row()
-                .gap(8.)
-                .child(t.button(
-                    "favorite",
-                    if e.favorite {
-                        "★ Favorite"
-                    } else {
-                        "☆ Favorite"
-                    },
-                    false,
-                    |s| {
-                        if let Some(e) = &mut s.editor {
-                            e.favorite = !e.favorite
-                        }
-                    },
-                ))
-                .child(t.button("cancel", "Cancel", false, |s| s.editor = None))
-                .child(t.button("save", "Save", true, State::save)),
-        )
+        .child(footer);
+    if s.popup.editing {
+        form
+    } else {
+        row()
+            .grow(1.)
+            .min_w(0.)
+            .center()
+            .child(form.max_w(580.).h_full())
+    }
 }

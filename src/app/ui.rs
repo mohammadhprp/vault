@@ -342,7 +342,7 @@ fn list(s: &State, t: &Theme) -> El {
 }
 
 fn detail(s: &State, t: &Theme) -> El {
-    let mut pane = col()
+    let pane = col()
         .grow(1.)
         .min_w(0.)
         .h_full()
@@ -358,13 +358,16 @@ fn detail(s: &State, t: &Theme) -> El {
             .child(t.title("Select an item"))
             .child(t.meta("Search with ⌘F or browse your vault."));
     };
-    let item = &s.items[i];
+    item_view(s, t, i, pane, false)
+}
 
+pub(super) fn item_view(s: &State, t: &Theme, i: usize, mut pane: El, popup: bool) -> El {
+    let item = &s.items[i];
     let mut hero = row()
         .items_center()
         .gap(12.)
-        .h(60.)
-        .child(icons::badge(s, item, 48.))
+        .h(if popup { 44. } else { 60. })
+        .child(icons::badge(s, item, if popup { 38. } else { 48. }))
         .child(
             col()
                 .grow(1.)
@@ -372,6 +375,7 @@ fn detail(s: &State, t: &Theme) -> El {
                 .gap(4.)
                 .child(
                     text(item.get("name").to_owned())
+                        .selectable(true)
                         .font(TextStyle::new(21., 600.))
                         .color(t.ink)
                         .truncate(),
@@ -399,8 +403,13 @@ fn detail(s: &State, t: &Theme) -> El {
     pane = pane.child(hero.child(t.button("edit", "Edit", false, move |s| {
         if let Some(item) = s.items.get(i) {
             let kind = item.kind;
-            s.reveal = None;
-            s.edit(kind, Some(i))
+            if popup {
+                s.popup.reveal = None;
+                super::popup::edit(s, kind, Some(i))
+            } else {
+                s.reveal = None;
+                s.edit(kind, Some(i))
+            }
         }
     })));
     if let Some(id) = item.raw["folderId"].as_str() {
@@ -431,15 +440,19 @@ fn detail(s: &State, t: &Theme) -> El {
             group = group.child(el().h(1.).fill(t.border))
         }
         let key = field.clone();
-        let visible = s.reveal.as_ref() == Some(field);
+        let visible = if popup {
+            s.popup.reveal.as_ref() == Some(&(i, field.clone()))
+        } else {
+            s.reveal.as_ref() == Some(field)
+        };
         let secret = core::sensitive(field) && field != "totp";
-        let mut line = row().items_center().h(74.).gap(6.);
+        let mut line = row()
+            .items_center()
+            .min_h(if popup { 58. } else { 68. })
+            .py(8.)
+            .gap(6.);
         let label = super::popup::caption(field);
-        let mut chars = label.chars();
-        let title = chars
-            .next()
-            .map(|c| c.to_uppercase().to_string() + chars.as_str())
-            .unwrap_or_default();
+        let title = super::editor::title(field);
         let mut content = col().grow(1.).min_w(0.).gap(6.).child(t.meta(&title));
         if field == "totp" {
             if let Some((code, seconds)) = otp::generate(item.get(field), now()) {
@@ -448,22 +461,13 @@ fn detail(s: &State, t: &Theme) -> El {
                 } else {
                     code
                 };
-                content = content.child(
-                    row()
-                        .items_center()
-                        .gap(12.)
-                        .child(
-                            text(code)
-                                .font(TextStyle::new(18., 600.).mono())
-                                .color(t.accent),
-                        )
-                        .child(rune::icon(&icons::CLOCK, 14.).color(t.muted))
-                        .child(t.meta(&format!("{seconds}s")).color(if seconds <= 5 {
-                            t.warning
-                        } else {
-                            t.muted
-                        })),
-                );
+                content = content.child(text(code).font(TextStyle::new(18., 600.).mono()).color(
+                    match seconds {
+                        0..=5 => t.danger,
+                        6..=10 => t.warning,
+                        _ => t.accent,
+                    },
+                ));
             } else {
                 content = content.child(t.label("Invalid verification code"))
             }
@@ -474,11 +478,16 @@ fn detail(s: &State, t: &Theme) -> El {
                 item.get(field)
             };
             let font = TextStyle::new(14., 500.);
+            let display = text(value.to_owned())
+                .font(if secret { font.mono() } else { font })
+                .color(t.ink)
+                .selectable(!secret);
             content = content.child(
-                text(value.to_owned())
-                    .font(if secret { font.mono() } else { font })
-                    .color(t.ink)
-                    .truncate(),
+                if matches!(field.as_str(), "notes" | "privateKey" | "publicKey") {
+                    display.w_full().wrap_anywhere()
+                } else {
+                    display.truncate()
+                },
             );
         }
         line = line.child(content);
@@ -489,7 +498,13 @@ fn detail(s: &State, t: &Theme) -> El {
                 &format!("{} {label}", if visible { "Hide" } else { "Show" }),
                 if visible { &icons::HIDE } else { &icons::EYE },
                 move |s| {
-                    if s.selected == Some(i) {
+                    if popup && s.popup.detail == Some(i) {
+                        s.popup.reveal = if visible {
+                            None
+                        } else {
+                            Some((i, name.clone()))
+                        }
+                    } else if !popup && s.selected == Some(i) {
                         s.reveal = if visible { None } else { Some(name.clone()) }
                     }
                 },
@@ -504,6 +519,9 @@ fn detail(s: &State, t: &Theme) -> El {
     }
     if !fields.is_empty() {
         pane = pane.child(group)
+    }
+    if popup {
+        return pane;
     }
     pane.child(
         row().items_center().child(

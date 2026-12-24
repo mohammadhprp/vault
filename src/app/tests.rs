@@ -10,6 +10,47 @@ fn click(rt: &mut Runtime<State>, key: &str) {
 }
 
 #[test]
+fn menu_editor_keeps_actions_in_reach() {
+    let mut state = State::new();
+    sample(&mut state);
+    let mut rt = Runtime::new(
+        state,
+        popup::view,
+        (408., 570.),
+        Env {
+            system_dark: true,
+            scale: 2.,
+        },
+    );
+    click(&mut rt, "match-0");
+    click(&mut rt, "copy-username");
+    assert_eq!(rt.state.copied(), Some("alex-example"));
+    assert_eq!(rt.state.message, "Copied");
+    click(&mut rt, "reveal-password");
+    assert!(rt.state.popup.reveal.is_some());
+    click(&mut rt, "edit");
+    assert!(rt.state.popup.reveal.is_none());
+    click(&mut rt, "field-0");
+    rt.key(rune::Key::Command('a').into());
+    rt.frame(0.02);
+    rt.state.message = "";
+    rt.key(rune::Key::Command('c').into());
+    rt.frame(0.02);
+    assert_eq!(rt.state.copied(), Some("GitHub"));
+    assert_eq!(rt.state.message, "Copied");
+    click(&mut rt, "show-2");
+    click(&mut rt, "generate");
+    click(&mut rt, "cancel");
+    assert!(!rt.state.popup.editing);
+    click(&mut rt, "back");
+    click(&mut rt, "add");
+    click(&mut rt, "new-1");
+    click(&mut rt, "save");
+    assert_eq!(rt.state.message, "Enter a name.");
+    click(&mut rt, "cancel");
+}
+
+#[test]
 fn menu_codes_generator_and_settings() {
     let mut state = State::new();
     sample(&mut state);

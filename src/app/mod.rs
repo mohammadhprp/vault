@@ -62,6 +62,33 @@ pub fn run() {
         #[cfg(debug_assertions)]
         scenes: &[
             ("sample", sample),
+            ("notes", |s| {
+                sample(s);
+                s.items[4].fields.insert(
+                    "notes".into(),
+                    openwarden::SecretString::from(format!(
+                        "First line\n{}\n{}\nLast line",
+                        "Example text for the note. ".repeat(9),
+                        "A".repeat(90)
+                    )),
+                );
+                s.popup.detail = Some(4);
+                s.edit(2, Some(4));
+            }),
+            ("editor", |s| {
+                sample(s);
+                s.items[0].raw["id"] = serde_json::json!("fixture");
+                s.edit(1, Some(0));
+                s.popup.editing = true;
+            }),
+            ("detail", |s| {
+                sample(s);
+                s.popup.detail = Some(0)
+            }),
+            ("create", |s| {
+                sample(s);
+                s.edit(1, None)
+            }),
             ("new", |s| {
                 sample(s);
                 s.page = 3

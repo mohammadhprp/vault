@@ -58,6 +58,13 @@ pub struct Item {
     pub raw: Value,
 }
 impl Item {
+    pub fn matches_edit(&self, actual: &Item) -> bool {
+        self.raw["id"] == actual.raw["id"]
+            && self.kind == actual.kind
+            && self.favorite == actual.favorite
+            && self.raw["folderId"] == actual.raw["folderId"]
+            && self.fields.keys().all(|k| self.get(k) == actual.get(k))
+    }
     pub fn get(&self, field: &str) -> &str {
         self.fields
             .get(field)
@@ -154,10 +161,74 @@ pub enum Change {
     Restore(Value),
 }
 
+fn save_payload(item: &Item, key: &SymmetricKey) -> Result<Value> {
+    let mut payload = item.raw.clone();
+    // Sync includes a legacy serialized copy. Bitwarden prioritizes it
+    // over the structured fields, silently discarding edits.
+    let obj = payload.as_object_mut().ok_or(FORMAT)?;
+    obj.remove("data");
+    obj.remove("partialData");
+    if payload["attachments"].is_array() {
+        payload.as_object_mut().unwrap().remove("attachments");
+    }
+    let creating = payload["id"].is_null();
+    let (group, names) = core::schema(item.kind).ok_or(FORMAT)?;
+    let own = if creating {
+        let new_key = SymmetricKey::generate().map_err(|_| CRYPTO)?;
+        payload["key"] = json!(
+            EncString::encrypt(key, new_key.to_bytes().as_ref())
+                .map_err(|_| CRYPTO)?
+                .to_string()
+        );
+        Some(new_key)
+    } else {
+        item_key(&payload, key)?
+    };
+    let encrypt = |s: &str| -> Result<Value> {
+        if s.is_empty() {
+            return Ok(Value::Null);
+        }
+        Ok(json!(
+            EncString::encrypt(own.as_ref().unwrap_or(key), s.as_bytes())
+                .map_err(|_| CRYPTO)?
+                .to_string()
+        ))
+    };
+    payload["type"] = json!(item.kind);
+    payload["favorite"] = json!(item.favorite);
+    payload["reprompt"] = json!(0);
+    payload["lastKnownRevisionDate"] = payload["revisionDate"].clone();
+    if item.kind == 2 {
+        payload["secureNote"]["type"] = json!(0)
+    }
+    if payload[&group].is_null() {
+        payload[&group] = json!({})
+    }
+    for (field, value) in &item.fields {
+        let encrypted = encrypt(value.expose_secret())?;
+        match field.as_str() {
+            "name" | "notes" => payload[field] = encrypted,
+            "uri" if item.kind == 1 => {
+                if payload["login"]["uris"]
+                    .as_array()
+                    .is_some_and(|a| !a.is_empty())
+                {
+                    payload["login"]["uris"][0]["uri"] = encrypted;
+                    payload["login"]["uris"][0]["uriChecksum"] = Value::Null;
+                } else if !encrypted.is_null() {
+                    payload["login"]["uris"] = json!([{"uri":encrypted}])
+                }
+            }
+            _ if names.contains(field) => payload[&group][field] = encrypted,
+            _ => return Err(FORMAT),
+        }
+    }
+    Ok(payload)
+}
 impl Account {
-    pub fn change(&self, change: Change) -> Result<()> {
+    pub fn change(&self, change: &Change) -> Result<()> {
         use reqwest::Method;
-        let raw = match &change {
+        let raw = match change {
             Change::Save(item) => &item.raw,
             Change::Trash(raw) | Change::Restore(raw) => raw,
         };
@@ -186,58 +257,7 @@ impl Account {
         }
         let req = match change {
             Change::Save(item) => {
-                let mut payload = item.raw;
-                let (group, names) = core::schema(item.kind).ok_or(FORMAT)?;
-                let own = if creating {
-                    let key = SymmetricKey::generate().map_err(|_| CRYPTO)?;
-                    payload["key"] = json!(
-                        EncString::encrypt(&self.key, key.to_bytes().as_ref())
-                            .map_err(|_| CRYPTO)?
-                            .to_string()
-                    );
-                    Some(key)
-                } else {
-                    item_key(&payload, &self.key)?
-                };
-                let encrypt = |s: &str| -> Result<Value> {
-                    if s.is_empty() {
-                        return Ok(Value::Null);
-                    }
-                    Ok(json!(
-                        EncString::encrypt(own.as_ref().unwrap_or(&self.key), s.as_bytes())
-                            .map_err(|_| CRYPTO)?
-                            .to_string()
-                    ))
-                };
-                payload["type"] = json!(item.kind);
-                payload["favorite"] = json!(item.favorite);
-                payload["reprompt"] = json!(0);
-                payload["lastKnownRevisionDate"] = payload["revisionDate"].clone();
-                if item.kind == 2 {
-                    payload["secureNote"] = json!({"type":0})
-                }
-                if payload[&group].is_null() {
-                    payload[&group] = json!({})
-                }
-                for (field, value) in item.fields {
-                    let encrypted = encrypt(value.expose_secret())?;
-                    match field.as_str() {
-                        "name" | "notes" => payload[field] = encrypted,
-                        "uri" if item.kind == 1 => {
-                            if payload["login"]["uris"]
-                                .as_array()
-                                .is_some_and(|a| !a.is_empty())
-                            {
-                                payload["login"]["uris"][0]["uri"] = encrypted;
-                                payload["login"]["uris"][0]["uriChecksum"] = Value::Null;
-                            } else if !encrypted.is_null() {
-                                payload["login"]["uris"] = json!([{"uri":encrypted}])
-                            }
-                        }
-                        _ if names.contains(&field) => payload[&group][field] = encrypted,
-                        _ => return Err(FORMAT),
-                    }
-                }
+                let payload = save_payload(item, &self.key)?;
                 self.request(if creating { Method::POST } else { Method::PUT }, &path)
                     .json(&payload)
             }
@@ -281,6 +301,28 @@ impl Account {
         }
         let folders = Folder::decode(&snapshot["folders"], &self.key)?;
         Ok(Response::Loaded(self, items, folders, snapshot, cached))
+    }
+}
+
+#[test]
+fn edits_override_old_sync_data() {
+    let key = SymmetricKey::generate().unwrap();
+    let enc = EncString::encrypt(&key, b"original").unwrap().to_string();
+    for kind in [1, 5] {
+        let raw = json!({"id":"fixture","type":kind,"name":enc,"data":"stale","reprompt":0,"unknown":42,"login":{"username":enc,"uris":[{"uri":enc},{"uri":enc}]},"sshKey":{"privateKey":enc}});
+        let mut item = Item::decode(raw.clone(), &key).unwrap().unwrap();
+        item.fields
+            .insert("name".into(), SecretString::from("updated"));
+        if kind == 1 {
+            item.fields
+                .insert("username".into(), SecretString::from("renamed"));
+        }
+        assert!(!item.matches_edit(&Item::decode(raw, &key).unwrap().unwrap()));
+        let body = save_payload(&item, &key).unwrap();
+        assert!(body.get("data").is_none());
+        assert_eq!(body["unknown"], 42);
+        assert_eq!(body["login"]["uris"][1]["uri"], enc);
+        assert!(item.matches_edit(&Item::decode(body, &key).unwrap().unwrap()));
     }
 }
 
