@@ -1,9 +1,13 @@
 mod editor;
+mod icons;
+mod popup;
 mod state;
 mod theme;
 mod ui;
+#[cfg(test)]
+mod tests;
 use crate::core;
-use rune::{App, AppSpec, Key, KeyEvent, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx};
+use rune::{App, AppSpec, Key, KeyEvent, Tx};
 use state::State;
 use std::time::Duration;
 
@@ -26,7 +30,6 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Command('r') => s.sync(None),
         Key::Command('n') => s.edit(1, None),
         Key::Escape if !s.query.text.is_empty() => s.query = rune::TextEdit::new(""),
-        Key::Escape if s.quick => tx.close_window(),
         Key::Up | Key::Down => {
             let rows = s.results();
             let pos = rows
@@ -42,7 +45,6 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Enter => {
             if let Some(&i) = s.results().first() {
                 s.select(s.selected.filter(|v| s.results().contains(v)).or(Some(i)));
-                s.details = true
             }
         }
         _ => return false,
@@ -50,26 +52,10 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-fn mode(s: &mut State, tx: &mut Tx, quick: bool) {
-    s.tick();
-    s.quick = quick;
-    s.details = false;
-    s.page = 0;
-    s.reveal = false;
-    tx.set_window_size_limits(Some(if quick { (390., 490.) } else { (860., 540.) }), None);
-    tx.resize_window_instant(if quick { (420., 590.) } else { (1080., 710.) });
-    tx.focus(
-        if s.account.is_some() {
-            "search"
-        } else {
-            "email"
-        },
-        false,
-    );
-}
-
 pub fn run() {
-    let app = App::new(AppSpec {
+    let mut app = App::new(AppSpec {
+        #[cfg(debug_assertions)]
+        scenes: &[("sample", sample), ("verification", |s| s.step = 1)],
         on_key: Some(key),
         ..AppSpec::new("vault", (1080., 710.), State::new, ui::view)
     })
@@ -96,6 +82,8 @@ pub fn run() {
         s.confirm = false;
     });
     let handle = app.handle();
+    let main = handle.clone();
+    handle.update(move |s, _| s.main = Some(main));
     let ticker = handle.clone();
     std::thread::spawn(move || {
         loop {
@@ -103,45 +91,41 @@ pub fn run() {
             ticker.update(|s, _| s.tick());
         }
     });
-    let headless = std::env::args().skip(1).any(|a| a.starts_with("--"));
-    let _tray = if headless {
-        None
-    } else {
-        let icon = TrayIcon::from_png_resized(LOGO, 40)
-            .unwrap()
-            .point_size(20., 20.);
-        let spec = TraySpec::new("io.github.mohammadhprp.vault", "vault", icon)
-            .tooltip("vault")
-            .menu(vec![
-                TrayItem::action("quick", "Quick Access"),
-                TrayItem::action("open", "Open vault"),
-                TrayItem::action("lock", "Lock vault"),
-                TrayItem::Separator,
-                TrayItem::action("quit", "Quit vault"),
-            ]);
-        let h = handle.clone();
-        Some(
-            Tray::new(spec, move |event| {
-                let action = match event {
-                    TrayEvent::Activate { .. } => "quick".into(),
-                    TrayEvent::Menu(id) => id,
-                    _ => return,
-                };
-                match action.as_str() {
-                    "lock" => h.update(|s, _| s.lock()),
-                    "quit" => h.update(|s, tx| {
-                        s.lock();
-                        tx.quit()
-                    }),
-                    _ => {
-                        h.open();
-                        h.focus();
-                        h.update(move |s, tx| mode(s, tx, action == "quick"))
-                    }
-                }
-            })
-            .expect("Unable to create menu bar item"),
-        )
-    };
+    let _tray = popup::install(&mut app);
     app.run();
+}
+
+#[cfg(debug_assertions)]
+fn sample(s: &mut State) {
+    use crate::bitwarden::Item;
+    for (kind, name, user) in [
+        (1, "Atlas", "alex@example.invalid"),
+        (1, "Paper Plane", "alex"),
+        (3, "Travel card", ""),
+        (5, "Development server", ""),
+        (2, "Recovery notes", ""),
+        (4, "Personal identity", ""),
+        (1, "Canvas", "alex@example.invalid"),
+    ] {
+        let mut fields = std::collections::BTreeMap::new();
+        fields.insert("name".into(), openwarden::SecretString::from(name));
+        if kind == 1 {
+            for (k, v) in [
+                ("username", user),
+                ("password", "example only"),
+                ("uri", "https://example.invalid"),
+                ("totp", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"),
+            ] {
+                fields.insert(k.into(), openwarden::SecretString::from(v));
+            }
+        }
+        s.items.push(Item {
+            kind,
+            fields,
+            favorite: s.items.len() < 2,
+            deleted: false,
+            raw: serde_json::Value::Null,
+        });
+    }
+    s.select(Some(0));
 }

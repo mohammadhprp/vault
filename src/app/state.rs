@@ -47,8 +47,8 @@ pub struct State {
     pub query: TextEdit,
     pub filter: i32,
     pub selected: Option<usize>,
-    pub quick: bool,
-    pub details: bool,
+    pub popup: super::popup::Panel,
+    pub main: Option<rune::AppHandle<State>>,
     pub page: i32,
     pub reveal: bool,
     pub confirm: bool,
@@ -77,8 +77,8 @@ impl State {
             query: TextEdit::new(""),
             filter: 0,
             selected: None,
-            quick: false,
-            details: false,
+            popup: super::popup::Panel::default(),
+            main: None,
             page: 0,
             reveal: false,
             confirm: false,
@@ -102,6 +102,7 @@ impl State {
         self.pending.is_some()
     }
     pub fn lock(&mut self) {
+        self.popup = Default::default();
         self.pending = None;
         self.account = None;
         self.items.clear();
@@ -148,6 +149,7 @@ impl State {
                     self.message = "";
                 }
                 Ok(Response::Loaded(account, items)) => {
+                    self.popup = Default::default();
                     self.account = Some(account);
                     self.items = items;
                     self.editor = None;
@@ -209,13 +211,16 @@ impl State {
         });
     }
     pub fn results(&self) -> Vec<usize> {
-        let q = self.query.text.to_lowercase();
+        self.search(&self.query.text, self.filter)
+    }
+    pub fn search(&self, query: &str, filter: i32) -> Vec<usize> {
+        let q = query.to_lowercase();
         let mut rows: Vec<_> = self
             .items
             .iter()
             .enumerate()
             .filter_map(|(i, item)| {
-                let score = item.rank(&q, self.filter);
+                let score = item.rank(&q, filter);
                 (score > 0).then(|| (-score, item.get("name").to_lowercase(), i))
             })
             .collect();
@@ -224,7 +229,6 @@ impl State {
     }
     pub fn select(&mut self, id: Option<usize>) {
         self.selected = id;
-        self.details = id.is_some();
         self.reveal = false;
         self.confirm = false
     }

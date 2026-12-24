@@ -1,0 +1,58 @@
+use super::{popup, sample, State};
+use rune::{Env, Runtime};
+
+fn click(rt: &mut Runtime<State>, key: &str) {
+    rt.frame(0.);
+    let (x, y) = rt.find(key).expect("Expected control");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+}
+
+#[test]
+fn quick_access_filter_and_detail_preserve_desktop_selection() {
+    let mut state = State::new();
+    sample(&mut state);
+    let mut rt = Runtime::new(
+        state,
+        popup::view,
+        (408., 570.),
+        Env {
+            system_dark: false,
+            scale: 2.,
+        },
+    );
+    click(&mut rt, "filters");
+    click(&mut rt, "SSH keys");
+    click(&mut rt, "match-3");
+    assert_eq!(rt.state.selected, Some(0));
+    assert!(rt.find("copy-privateKey").is_none());
+    click(&mut rt, "back");
+    click(&mut rt, "Generator");
+    click(&mut rt, "generate");
+    assert_eq!(rt.state.generated.len(), 24);
+    click(&mut rt, "lock");
+    assert!(rt.state.items.is_empty());
+    assert!(rt.state.generated.is_empty());
+    assert!(rt.find("password").is_some());
+}
+
+#[test]
+fn device_approval_uses_a_masked_code_field() {
+    let mut state = State::new();
+    state.step = 1;
+    let mut rt = Runtime::new(
+        state,
+        popup::view,
+        (408., 570.),
+        Env {
+            system_dark: true,
+            scale: 1.,
+        },
+    );
+    rt.frame(0.);
+    assert!(rt.find("code").is_some());
+    assert!(rt.find("password").is_none());
+    click(&mut rt, "back");
+    assert!(rt.find("email").is_some());
+}

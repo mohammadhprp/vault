@@ -4,7 +4,7 @@ use rune::{
     Color, Cx, El, ScrollSpec, TextEdit, TextStyle, col, el, row, secret_input, text, text_input,
 };
 
-const TYPES: [&str; 9] = [
+pub(super) const TYPES: [&str; 9] = [
     "All items",
     "Logins",
     "Secure notes",
@@ -15,13 +15,13 @@ const TYPES: [&str; 9] = [
     "Authenticator",
     "Trash",
 ];
-fn space() -> El {
+pub(super) fn space() -> El {
     el().grow(1.)
 }
-fn logo(s: &State, size: f32) -> El {
+pub(super) fn logo(s: &State, size: f32) -> El {
     el().size(size, size).pixels(&s.logo)
 }
-fn status(s: &State, t: &Theme) -> El {
+pub(super) fn status(s: &State, t: &Theme) -> El {
     let (label, color) = match s.message {
         "Copied" => ("✓  Copied · clears in 30 seconds", t.success),
         _ if s.busy() => (s.message, t.muted),
@@ -34,48 +34,34 @@ fn status(s: &State, t: &Theme) -> El {
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let t = Theme::new(cx.system_dark());
     let root = col().w_full().h_full().fill(t.bg);
-    if s.account.is_none() {
+    if s.account.is_none() && s.items.is_empty() {
         return root.center().fill(t.side).child(login(s, &t));
     }
     let mut body = row().grow(1.).min_h(0.).w_full();
-    if !s.quick {
-        body = body
-            .child(sidebar(s, &t))
-            .child(el().w(1.).h_full().fill(t.border))
-    }
-    if let Some(e) = &s.editor {
+    body = body
+        .child(sidebar(s, &t))
+        .child(el().w(1.).h_full().fill(t.border));
+    if let Some(e) = &s.editor
+        && !s.popup.editing
+    {
         body = body.child(editor::view(e, &t))
     } else if s.page != 0 {
-        body = body.child(tools(s, &t))
+        body = body.child(tools(s, &t, s.page, false))
     } else {
-        if !s.quick || !s.details {
-            body = body.child(list(s, &t))
-        }
-        if !s.quick || s.details {
-            body = body
-                .child(el().w(1.).h_full().fill(t.border))
-                .child(detail(s, &t))
-        }
+        body = body
+            .child(list(s, &t))
+            .child(el().w(1.).h_full().fill(t.border))
+            .child(detail(s, &t));
     }
     let mut out = root.child(body);
     if !s.message.is_empty() {
         out = out.child(row().px(16.).py(8.).child(status(s, &t)))
     }
-    if s.quick {
-        let mut tabs = row().w_full().h(52.).center().gap(8.).fill(t.side);
-        for (page, name) in ["Vault", "Generator", "Settings"].iter().enumerate() {
-            tabs = tabs.child(t.button(name, name, s.page == page as i32, move |s| {
-                s.page = page as i32;
-                s.details = false;
-                s.reveal = false
-            }))
-        }
-        out = out.child(tabs);
-    }
+
     out
 }
 
-fn login(s: &State, t: &Theme) -> El {
+pub(super) fn login(s: &State, t: &Theme) -> El {
     let mut art = row().w_full().h(112.).center().radius(12.).fill(t.selected);
     for i in 0..14 {
         for j in 0..6 {
@@ -210,6 +196,13 @@ fn sidebar(s: &State, t: &Theme) -> El {
                 .radius(8.)
                 .fill(if active { t.selected } else { t.side })
                 .hover_fill(t.hover)
+                .child(
+                    rune::icon(super::icons::TYPES[i as usize], 16.).color(if active {
+                        t.blue
+                    } else {
+                        t.muted
+                    }),
+                )
                 .child(t.label(TYPES[i as usize]).grow(1.))
                 .child(t.meta(&count.to_string()))
                 .on_press(move |s: &mut State| {
@@ -234,21 +227,9 @@ fn sidebar(s: &State, t: &Theme) -> El {
 
 fn list(s: &State, t: &Theme) -> El {
     let mut panel = col().h_full().gap(8.).padding(12.);
-    panel = if s.quick {
-        panel.grow(1.)
-    } else {
-        panel.w(300.)
-    };
-    let heading = if s.quick {
-        "Quick Access"
-    } else {
-        TYPES[s.filter as usize]
-    };
-    let action = if s.quick {
-        t.button("lock", "Lock", false, State::lock)
-    } else {
-        t.button("new", "+ New", true, |s| s.page = 3)
-    };
+    panel = panel.w(300.);
+    let heading = TYPES[s.filter as usize];
+    let action = t.button("new", "+ New", true, |s| s.page = 3);
     panel = panel
         .child(
             row()
@@ -267,13 +248,7 @@ fn list(s: &State, t: &Theme) -> El {
                     .on_edit(|s: &mut State| &mut s.query),
             ),
         );
-    if s.quick {
-        let mut filters = row().gap(6.);
-        for (i, title) in [(0, "All"), (6, "Favorites"), (7, "Codes"), (5, "SSH")] {
-            filters = filters.child(t.button(title, title, s.filter == i, move |s| s.filter = i));
-        }
-        panel = panel.child(filters)
-    }
+
     let mut rows = col().key("results").grow(1.).min_h(0.).scroll(ScrollSpec {
         stick_bottom: false,
     });
@@ -333,18 +308,7 @@ fn list(s: &State, t: &Theme) -> El {
         if item.favorite {
             line = line.child(text("★").color(t.warning))
         }
-        if s.quick && !item.deleted {
-            for (field, label) in [("username", "User"), ("password", "Pass"), ("totp", "Code")] {
-                if !item.get(field).is_empty() {
-                    line = line.child(
-                        t.button(&format!("{field}-{i}"), label, false, move |s| {
-                            s.copy_field(i, field)
-                        })
-                        .px(6.),
-                    )
-                }
-            }
-        }
+
         rows = rows.child(line)
     }
     panel.child(rows)
@@ -368,9 +332,7 @@ fn detail(s: &State, t: &Theme) -> El {
             .child(t.meta("Search with ⌘F or browse your vault."));
     };
     let item = &s.items[i];
-    if s.quick {
-        pane = pane.child(t.button("back", "‹  Back", false, |s| s.select(None)))
-    }
+
     pane = pane.child(t.title(item.get("name")));
     if item.deleted {
         return pane.child(t.button("restore", "Restore", true, move |s| {
@@ -394,7 +356,7 @@ fn detail(s: &State, t: &Theme) -> El {
                 |s| s.reveal = !s.reveal,
             )),
     );
-    for (field, _) in &item.fields {
+    for field in item.fields.keys() {
         if field == "name" || item.get(field).is_empty() {
             continue;
         }
@@ -447,9 +409,9 @@ fn detail(s: &State, t: &Theme) -> El {
     ))
 }
 
-fn tools(s: &State, t: &Theme) -> El {
+pub(super) fn tools(s: &State, t: &Theme, page: i32, popup: bool) -> El {
     let mut pane = col().grow(1.).padding(24.).gap(16.);
-    if s.page == 3 {
+    if page == 3 {
         pane = pane.child(t.title("New item"));
         for (i, label) in TYPES.iter().enumerate().take(6).skip(1) {
             pane = pane.child(t.button(label, label, false, move |s| {
@@ -457,7 +419,7 @@ fn tools(s: &State, t: &Theme) -> El {
                 s.edit(i as i32, None)
             }))
         }
-    } else if s.page == 1 {
+    } else if page == 1 {
         pane = pane
             .child(t.title("Password generator"))
             .child(
@@ -519,5 +481,9 @@ fn tools(s: &State, t: &Theme) -> El {
             .child(logo(s, 80.))
             .child(t.meta("vault 0.1.0   ·   Blood + Rune"));
     }
-    pane.child(t.button("return", "Back to vault", false, |s| s.page = 0))
+    if popup {
+        pane
+    } else {
+        pane.child(t.button("return", "Back to vault", false, |s| s.page = 0))
+    }
 }
