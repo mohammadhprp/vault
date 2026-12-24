@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.1.1] — 2026-12-24
 
 ### Fixed
 
@@ -40,4 +40,5 @@ The app is ad hoc signed, unnotarized and unaudited.
 Edits to existing logins and SSH keys can appear to succeed without saving.
 Use the official Bitwarden client for changes on this version.
 
+[0.1.1]: https://github.com/mohammadhprp/vault/releases/tag/v0.1.1
 [0.1.0]: https://github.com/mohammadhprp/vault/releases/tag/v0.1.0

@@ -262,5 +262,5 @@ fn verify_release() {
     }
     verify(dir.path(), concat!("v", env!("CARGO_PKG_VERSION"))).unwrap();
     fs::write(dir.path().join("vault.zip"), b"tampered").unwrap();
-    assert!(verify(dir.path(), "v0.1.0").is_err());
+    assert!(verify(dir.path(), concat!("v", env!("CARGO_PKG_VERSION"))).is_err());
 }
