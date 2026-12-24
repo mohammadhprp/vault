@@ -6,7 +6,7 @@ pub use items::{Change, Folder, Item};
 use openwarden::{EncString, ExposeSecret, Kdf, KdfPolicy, MasterKey, SecretString, SymmetricKey};
 use reqwest::blocking::Client;
 use serde_json::{Value, json};
-pub use session::{Pin, Saved};
+pub use session::{BAD_PIN, Pin, Saved};
 use std::{path::PathBuf, time::Duration};
 
 pub type Result<T> = std::result::Result<T, &'static str>;
@@ -22,7 +22,13 @@ pub struct Account {
 }
 pub enum Response {
     Verify(i32, std::sync::Arc<SignIn>),
-    Loaded(std::sync::Arc<Account>, Vec<Item>, Vec<Folder>),
+    Loaded(
+        std::sync::Arc<Account>,
+        Vec<Item>,
+        Vec<Folder>,
+        std::sync::Arc<Value>,
+        bool,
+    ),
 }
 
 pub fn support() -> PathBuf {
@@ -73,6 +79,9 @@ fn challenge(body: &Value) -> i32 {
     core::challenge(&message, providers)
 }
 
+// Bitwarden's SyncController uses this compatibility level to include SSHKey
+// ciphers. Keep the actual vault build version in the User-Agent.
+const SYNC_VERSION: &str = "2024.12.0";
 fn client() -> Result<Client> {
     let mut headers = reqwest::header::HeaderMap::new();
     headers.insert(
@@ -81,7 +90,7 @@ fn client() -> Result<Client> {
     );
     headers.insert(
         "bitwarden-client-version",
-        reqwest::header::HeaderValue::from_static(env!("CARGO_PKG_VERSION")),
+        reqwest::header::HeaderValue::from_static(SYNC_VERSION),
     );
     Client::builder()
         .default_headers(headers)
@@ -89,7 +98,7 @@ fn client() -> Result<Client> {
         .connect_timeout(Duration::from_secs(12))
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(40))
-        .user_agent("vault/0.1.0 (macOS)")
+        .user_agent(concat!("vault/", env!("CARGO_PKG_VERSION"), " (macOS)"))
         .build()
         .map_err(|_| NETWORK)
 }

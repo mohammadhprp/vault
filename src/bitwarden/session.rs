@@ -85,12 +85,35 @@ impl Saved {
             .and_then(|v| v.decrypt_key(&master.stretch()))
             .map_err(|_| INVALID)
     }
-    pub fn resume(mut self, password: SecretString, pin: Option<Pin>) -> Result<Response> {
+    pub fn resume(
+        self,
+        password: SecretString,
+        pin: Option<Pin>,
+        snapshot: Option<std::sync::Arc<Value>>,
+    ) -> Result<Response> {
         let key = match pin {
             Some(p) => p.unlock(&password)?,
             None => self.unlock(&password)?,
         };
         drop(password);
+        if let Some(snapshot) = snapshot {
+            let domain = if self.eu() {
+                "bitwarden.eu"
+            } else {
+                "bitwarden.com"
+            };
+            return std::sync::Arc::new(Account {
+                client: client()?,
+                api: format!("https://api.{domain}"),
+                token: SecretString::from(""),
+                key,
+                saved: Some(self),
+            })
+            .decode(snapshot, true);
+        }
+        self.refresh(key)
+    }
+    fn refresh(mut self, key: SymmetricKey) -> Result<Response> {
         let refresh = self.0["refresh"]
             .as_str()
             .ok_or(FORMAT)?
@@ -170,6 +193,10 @@ impl Pin {
 }
 
 impl Account {
+    pub fn reconnect(&self) -> Result<Response> {
+        let saved = self.saved.clone().ok_or(FORMAT)?;
+        saved.refresh(SymmetricKey::from_bytes(self.key.to_bytes().as_ref()).map_err(|_| CRYPTO)?)
+    }
     pub fn set_pin(&self, pin: &SecretString) -> Result<Pin> {
         Pin::wrap(&self.key, pin)
     }
@@ -190,6 +217,30 @@ fn only_correct_credentials_unlock_session() {
     assert!(!saved.0.to_string().contains("synthetic"));
     let pin = SecretString::from("839105");
     let protected = Pin::wrap(&key, &pin).unwrap();
+    let encrypted = EncString::encrypt(&key, b"demo").unwrap().to_string();
+    let snapshot = std::sync::Arc::new(
+        json!({"ciphers":[{"type":5,"name":encrypted,"reprompt":0,"sshKey":{"keyFingerprint":encrypted}}],"folders":[]}),
+    );
+    assert!(matches!(
+        saved.clone().resume(
+            SecretString::from("000000"),
+            Some(protected.clone()),
+            Some(snapshot.clone())
+        ),
+        Err(BAD_PIN)
+    ));
+    let Response::Loaded(_, items, _, _, true) = saved
+        .clone()
+        .resume(
+            SecretString::from("839105"),
+            Some(protected.clone()),
+            Some(snapshot),
+        )
+        .unwrap()
+    else {
+        panic!("expected a local unlock")
+    };
+    assert_eq!(items[0].get("keyFingerprint"), "demo");
     assert!(protected.unlock(&password).is_err());
     assert!(saved.unlock(&pin).is_err());
     assert!(

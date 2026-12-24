@@ -263,14 +263,24 @@ impl Account {
             return Err("Sync failed. Sign in again.");
         }
         let mut body: Value = response.json().map_err(|_| FORMAT)?;
+        let snapshot = std::sync::Arc::new(
+            json!({"ciphers":body["ciphers"].take(),"folders":body["folders"].take()}),
+        );
+        self.decode(snapshot, false)
+    }
+    pub(super) fn decode(
+        self: std::sync::Arc<Self>,
+        snapshot: std::sync::Arc<Value>,
+        cached: bool,
+    ) -> Result<Response> {
         let mut items = Vec::new();
-        for row in body["ciphers"].as_array_mut().ok_or(FORMAT)? {
-            if let Some(item) = Item::decode(row.take(), &self.key)? {
+        for row in snapshot["ciphers"].as_array().ok_or(FORMAT)? {
+            if let Some(item) = Item::decode(row.clone(), &self.key)? {
                 items.push(item)
             }
         }
-        let folders = Folder::decode(&body["folders"], &self.key)?;
-        Ok(Response::Loaded(self, items, folders))
+        let folders = Folder::decode(&snapshot["folders"], &self.key)?;
+        Ok(Response::Loaded(self, items, folders, snapshot, cached))
     }
 }
 
@@ -281,6 +291,8 @@ fn personal_ssh_roundtrip() {
     let mut raw = json!({"name":encrypted,"type":5,"reprompt":0,"sshKey":{"privateKey":encrypted}});
     let item = Item::decode(raw.clone(), &key).unwrap().unwrap();
     assert_eq!(item.get("privateKey"), "synthetic");
+    assert!(item.rank("", 5) > 0);
+    assert_eq!(item.rank("", 1), 0);
     raw["reprompt"] = json!(1);
     assert!(Item::decode(raw, &key).unwrap().is_none());
 }
