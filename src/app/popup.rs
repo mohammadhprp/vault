@@ -69,7 +69,9 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 pub fn install(app: &mut App<State>) -> Option<Arc<Mutex<Option<Tray>>>> {
     let panel = app.shared_window(
         SharedWindowSpec::new("quick", "vault", SIZE, view)
-            .options(WindowOptions::launcher_panel().always_on_top(true))
+            // A nonactivating launcher can leave keyboard input with Terminal.
+            .options(WindowOptions::default().visible(false).borderless(true)
+                .transparent(true).resizable(false).always_on_top(true))
             .keep_running()
             .on_key(key)
             .on_focus(|s, focused, tx| {
@@ -141,8 +143,6 @@ pub fn install(app: &mut App<State>) -> Option<Arc<Mutex<Option<Tray>>>> {
                 }
             }
             panel.open();
-            panel.show();
-            panel.focus();
         }
         TrayEvent::Menu(id) => match id.as_str() {
             "open" => {

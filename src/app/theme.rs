@@ -1,5 +1,5 @@
 use super::State;
-use rune::{Color, El, TextStyle, row, text};
+use rune::{row, text, Color, El, TextStyle};
 pub struct Theme {
     pub bg: Color,
     pub side: Color,
@@ -53,15 +53,15 @@ impl Theme {
             .truncate()
     }
     pub fn field(&self, child: El) -> El {
-        row()
+        child
             .h(32.)
             .w_full()
-            .items_center()
             .px(10.)
             .fill(self.input)
             .radius(8.)
             .border(1., self.border)
-            .child(child.grow(1.).min_w(0.).color(self.ink))
+            .min_w(0.)
+            .color(self.ink)
     }
     pub fn button(
         &self,

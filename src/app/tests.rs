@@ -56,3 +56,33 @@ fn device_approval_uses_a_masked_code_field() {
     click(&mut rt, "back");
     assert!(rt.find("email").is_some());
 }
+
+#[test]
+fn clicks_switch_input_between_email_and_master_password() {
+    let mut rt = Runtime::new(
+        State::new(),
+        popup::view,
+        (408., 570.),
+        Env {
+            system_dark: false,
+            scale: 2.,
+        },
+    );
+    for (field, input) in [
+        ("email", "demo@example.invalid"),
+        ("password", "synthetic"),
+        ("email", "x"),
+    ] {
+        click(&mut rt, field);
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Text(input.to_owned()),
+            mods: Default::default(),
+        });
+        rt.frame(0.02);
+    }
+    assert!(rt
+        .state
+        .password
+        .expose_secret(|value| value == "synthetic"));
+    assert_eq!(rt.state.email.text.len(), "demo@example.invalidx".len());
+}
