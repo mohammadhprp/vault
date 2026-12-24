@@ -1,7 +1,7 @@
 use super::{
     LOGO, State,
     theme::Theme,
-    ui::{TYPES, login, logo, space, status},
+    ui::{TYPES, login, space, status},
 };
 use crate::{core, otp};
 use rune::{
@@ -70,8 +70,14 @@ pub fn install(app: &mut App<State>) -> Option<Arc<Mutex<Option<Tray>>>> {
     let panel = app.shared_window(
         SharedWindowSpec::new("quick", "vault", SIZE, view)
             // A nonactivating launcher can leave keyboard input with Terminal.
-            .options(WindowOptions::default().visible(false).borderless(true)
-                .transparent(true).resizable(false).always_on_top(true))
+            .options(
+                WindowOptions::default()
+                    .visible(false)
+                    .borderless(true)
+                    .transparent(true)
+                    .resizable(false)
+                    .always_on_top(true),
+            )
             .keep_running()
             .on_key(key)
             .on_focus(|s, focused, tx| {
@@ -190,7 +196,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .gap(8.)
         .items_center()
         .fill(t.panel)
-        .child(logo(s, 32.))
         .child(t.title("vault"))
         .child(space())
         .child(t.button("expand", "Open vault  ↗", false, |s| {
@@ -198,12 +203,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 h.open();
                 h.focus()
             }
-        }))
-        .child(t.button("lock", "Lock", false, State::lock));
-    panel = panel.child(header);
+        }));
     if s.account.is_none() && s.items.is_empty() {
-        return panel.child(col().grow(1.).center().child(login(s, &t)));
+        return panel
+            .child(header)
+            .child(col().grow(1.).center().child(login(s, &t)));
     }
+    panel = panel.child(header.child(t.button("lock", "Lock", false, State::lock)));
     let content = if let Some(editor) = &s.editor
         && p.editing
     {
@@ -215,7 +221,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             "Filter by type"
         }));
         for (i, name) in TYPES.iter().enumerate() {
-            if (p.add && !(1..=5).contains(&i)) || i==8 {
+            if (p.add && !(1..=5).contains(&i)) || i == 8 {
                 continue;
             }
             menu = menu.child(
@@ -327,8 +333,14 @@ fn results(s: &State, t: &Theme) -> El {
         let item = &s.items[i];
         if last != Some(item.favorite) && p.query.text.is_empty() {
             list = list.child(if item.favorite {
-                row().gap(6.).items_center().child(rune::icon(&super::icons::STAR,14.).color(t.warning)).child(t.meta("Favorites"))
-            } else { t.meta("Items") });
+                row()
+                    .gap(6.)
+                    .items_center()
+                    .child(rune::icon(&super::icons::STAR, 14.).color(t.warning))
+                    .child(t.meta("Favorites"))
+            } else {
+                t.meta("Items")
+            });
             last = Some(item.favorite);
         }
         let sub = if item.get("username").is_empty() {

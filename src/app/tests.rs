@@ -1,4 +1,4 @@
-use super::{popup, sample, State};
+use super::{State, popup, sample};
 use rune::{Env, Runtime};
 
 fn click(rt: &mut Runtime<State>, key: &str) {
@@ -35,6 +35,7 @@ fn quick_access_filter_and_detail_preserve_desktop_selection() {
     assert!(rt.state.items.is_empty());
     assert!(rt.state.generated.is_empty());
     assert!(rt.find("password").is_some());
+    assert!(rt.find("lock").is_none());
 }
 
 #[test]
@@ -52,6 +53,7 @@ fn device_approval_uses_a_masked_code_field() {
     );
     rt.frame(0.);
     assert!(rt.find("code").is_some());
+    assert!(rt.find("lock").is_none());
     assert!(rt.find("password").is_none());
     click(&mut rt, "back");
     assert!(rt.find("email").is_some());
@@ -80,9 +82,10 @@ fn clicks_switch_input_between_email_and_master_password() {
         });
         rt.frame(0.02);
     }
-    assert!(rt
-        .state
-        .password
-        .expose_secret(|value| value == "synthetic"));
+    assert!(
+        rt.state
+            .password
+            .expose_secret(|value| value == "synthetic")
+    );
     assert_eq!(rt.state.email.text.len(), "demo@example.invalidx".len());
 }
