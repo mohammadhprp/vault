@@ -19,7 +19,7 @@ pub struct Account {
 }
 pub enum Response {
     Verify(i32),
-    Loaded(Account, Vec<Item>),
+    Loaded(std::sync::Arc<Account>, Vec<Item>),
 }
 
 pub fn support() -> PathBuf {
@@ -172,12 +172,12 @@ pub fn login(
         .and_then(|v| v.decrypt_key(&master.stretch()))
         .map_err(|_| CRYPTO)?;
     let token = SecretString::from(body["access_token"].as_str().ok_or(FORMAT)?);
-    Account {
+    std::sync::Arc::new(Account {
         client,
         api,
         key,
         token,
-    }
+    })
     .sync()
 }
 

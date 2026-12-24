@@ -205,7 +205,7 @@ impl Account {
             .request(method, format!("{}{path}", self.api))
             .bearer_auth(self.token.expose_secret())
     }
-    pub fn sync(self) -> Result<Response> {
+    pub fn sync(self: std::sync::Arc<Self>) -> Result<Response> {
         let response = self
             .request(reqwest::Method::GET, "/sync?excludeDomains=true")
             .send()
