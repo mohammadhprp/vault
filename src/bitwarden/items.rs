@@ -3,14 +3,20 @@ use std::collections::BTreeMap;
 
 pub struct Folder {
     pub id: String,
+    pub revision: Option<String>,
     name: SecretString,
 }
 impl Folder {
     pub fn new(id: &str, name: &str) -> Self {
         Self {
             id: id.into(),
+            revision: None,
             name: SecretString::from(name),
         }
+    }
+    pub fn with_revision(mut self, revision: Option<String>) -> Self {
+        self.revision = revision;
+        self
     }
     pub fn name(&self) -> &str {
         self.name.expose_secret()
@@ -28,6 +34,7 @@ impl Folder {
                     .map_err(|_| CRYPTO)?;
                 folders.push(Self {
                     id: id.into(),
+                    revision: row["revisionDate"].as_str().map(str::to_owned),
                     name,
                 });
             }
@@ -159,6 +166,11 @@ pub enum Change {
     Save(Item),
     Trash(Value),
     Restore(Value),
+    FolderSave {
+        id: Option<String>,
+        revision: Option<String>,
+        name: SecretString,
+    },
 }
 
 fn save_payload(item: &Item, key: &SymmetricKey) -> Result<Value> {
@@ -226,11 +238,18 @@ fn save_payload(item: &Item, key: &SymmetricKey) -> Result<Value> {
     Ok(payload)
 }
 impl Account {
-    pub fn change(&self, change: &Change) -> Result<()> {
+    pub fn change(&self, change: &Change) -> Result<Option<String>> {
+        if self.native.is_some() {
+            return self.change_native(change);
+        }
         use reqwest::Method;
+        let key = self.key.as_ref().ok_or(native::READ_ONLY)?;
         let raw = match change {
             Change::Save(item) => &item.raw,
             Change::Trash(raw) | Change::Restore(raw) => raw,
+            Change::FolderSave { .. } => {
+                return Err("Folder management uses the native SDK sign-in.");
+            }
         };
         let mut path = "/ciphers".to_string();
         let creating = raw["id"].is_null();
@@ -257,17 +276,20 @@ impl Account {
         }
         let req = match change {
             Change::Save(item) => {
-                let payload = save_payload(item, &self.key)?;
+                let payload = save_payload(item, key)?;
                 self.request(if creating { Method::POST } else { Method::PUT }, &path)
                     .json(&payload)
             }
             Change::Trash(_) => self.request(Method::PUT, &format!("{path}/delete")),
             Change::Restore(_) => self.request(Method::PUT, &format!("{path}/restore")),
+            Change::FolderSave { .. } => {
+                return Err("Folder management uses the native SDK sign-in.");
+            }
         };
         req.send()
             .and_then(|r| r.error_for_status())
             .map_err(|_| "Change unconfirmed. Sync before retrying.")?;
-        Ok(())
+        Ok(None)
     }
     fn request(&self, method: reqwest::Method, path: &str) -> reqwest::blocking::RequestBuilder {
         self.client
@@ -275,6 +297,9 @@ impl Account {
             .bearer_auth(self.token.expose_secret())
     }
     pub fn sync(self: std::sync::Arc<Self>) -> Result<Response> {
+        if self.native.is_some() {
+            return self.sync_native();
+        }
         let response = self
             .request(reqwest::Method::GET, "/sync?excludeDomains=true")
             .send()
@@ -293,13 +318,14 @@ impl Account {
         snapshot: std::sync::Arc<Value>,
         cached: bool,
     ) -> Result<Response> {
+        let key = self.key.as_ref().ok_or(native::READ_ONLY)?;
         let mut items = Vec::new();
         for row in snapshot["ciphers"].as_array().ok_or(FORMAT)? {
-            if let Some(item) = Item::decode(row.clone(), &self.key)? {
+            if let Some(item) = Item::decode(row.clone(), key)? {
                 items.push(item)
             }
         }
-        let folders = Folder::decode(&snapshot["folders"], &self.key)?;
+        let folders = Folder::decode(&snapshot["folders"], key)?;
         Ok(Response::Loaded(self, items, folders, snapshot, cached))
     }
 }

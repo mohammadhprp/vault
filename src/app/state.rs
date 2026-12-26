@@ -4,12 +4,12 @@ use crate::{
     core, otp,
 };
 use arboard::{Clipboard, SetExtApple};
-use openwarden::SecretString;
+use openwarden::{ExposeSecret, SecretString};
 use rand::Rng;
 use rune::{Pixels, SecretInput, TextEdit, TrayIcon};
 use std::{
     sync::mpsc::{self, Receiver},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 pub fn now() -> u64 {
@@ -38,12 +38,38 @@ impl Drop for Copy {
     }
 }
 
+// One monotonic schedule for both windows. A successful online unlock already
+// fetches a fresh snapshot from Bitwarden, so it starts the three-minute clock.
+#[derive(Default)]
+struct AutoSync {
+    due: Option<Instant>,
+    last_success: Option<Instant>,
+    failures: u32,
+}
+impl AutoSync {
+    const INTERVAL: Duration = Duration::from_secs(180);
+    fn loaded(&mut self, now: Instant, cached: bool) {
+        self.failures = 0;
+        if !cached {
+            self.last_success = Some(now);
+        }
+        self.due = Some(if cached { now } else { now + Self::INTERVAL });
+    }
+    fn failed(&mut self, now: Instant) {
+        self.failures = (self.failures + 1).min(4);
+        self.due = Some(now + Duration::from_secs((180 * (1 << self.failures)).min(1800)));
+    }
+    fn ready(&self, now: Instant, unlocked: bool, blocked: bool) -> bool {
+        unlocked && !blocked && self.due.is_some_and(|due| now >= due)
+    }
+}
 pub struct State {
     pub updates: crate::update::Updates,
     pub logo: Pixels,
     pub email: TextEdit,
     pub password: SecretInput,
     pub saved: Option<bitwarden::Saved>,
+    native_resume: Option<bitwarden::NativeResume>,
     snapshot: Option<std::sync::Arc<serde_json::Value>>,
     pub cached: bool,
     pub pin: Option<bitwarden::Pin>,
@@ -60,6 +86,7 @@ pub struct State {
     pub folders: Vec<bitwarden::Folder>,
     // None includes every folder. An empty ID selects unfiled items.
     pub folder: Option<String>,
+    pub folder_editor: Option<super::folder_editor::FolderEditor>,
     pub folders_hidden: bool,
     pub query: TextEdit,
     pub filter: i32,
@@ -82,6 +109,8 @@ pub struct State {
     pub length: usize,
     pub editor: Option<Editor>,
     pending: Option<Receiver<bitwarden::Result<Response>>>,
+    auto_sync: AutoSync,
+    background_refresh: bool,
     last: u64,
     copy: Option<Copy>,
 }
@@ -95,6 +124,7 @@ impl State {
             email: TextEdit::new(""),
             password: SecretInput::empty(),
             saved: None,
+            native_resume: None,
             snapshot: None,
             cached: false,
             pin: None,
@@ -110,6 +140,7 @@ impl State {
             items: vec![],
             folders: vec![],
             folder: None,
+            folder_editor: None,
             folders_hidden: false,
             query: TextEdit::new(""),
             filter: 0,
@@ -132,6 +163,8 @@ impl State {
             length: 24,
             editor: None,
             pending: None,
+            auto_sync: Default::default(),
+            background_refresh: false,
             last: now(),
             copy: None,
         }
@@ -161,6 +194,7 @@ impl State {
             return;
         }
         self.saved = None;
+        self.native_resume = None;
         self.snapshot = None;
         self.email = TextEdit::new("");
     }
@@ -204,6 +238,16 @@ impl State {
         self.pending.is_some()
     }
     pub fn lock(&mut self) {
+        // Never block the UI on an in-flight mutation or retain its unlocked SDK.
+        if let Some(account) = self.account.as_ref()
+            && account.native_mode()
+        {
+            self.native_resume = if self.busy() {
+                None
+            } else {
+                account.seal_native_resume()
+            };
+        }
         self.cached = false;
         if self.saved.is_none() {
             self.snapshot = None
@@ -217,10 +261,13 @@ impl State {
         self.use_pin = self.pin.is_some();
         self.popup = Default::default();
         self.pending = None;
+        self.auto_sync = Default::default();
+        self.background_refresh = false;
         self.account = None;
         self.items.clear();
         self.folders.clear();
         self.folder = None;
+        self.folder_editor = None;
         self.editor = None;
         self.copy = None;
         self.password.clear_and_hide();
@@ -259,6 +306,7 @@ impl State {
                 Err(_) => Err("Operation interrupted."),
             };
             self.pending = None;
+            let background = std::mem::take(&mut self.background_refresh);
             match response {
                 Ok(Response::Verify(step, challenge)) => {
                     self.challenge = Some(challenge);
@@ -267,12 +315,43 @@ impl State {
                     self.code.clear_and_hide();
                     self.message = "";
                 }
-                Ok(Response::Loaded(account, items, folders, snapshot, cached)) => {
-                    self.snapshot = Some(snapshot);
+                Ok(Response::AuthenticatedFailure(message)) => {
+                    // Authentication already accepted the one-time code. Never retain the
+                    // pending master password or prompt to re-submit a consumed code.
                     self.challenge = None;
-                    self.message = "";
+                    self.step = 0;
+                    self.password.clear_and_hide();
+                    self.code.clear_and_hide();
+                    self.message = message;
+                }
+                Ok(Response::Loaded(account, items, folders, snapshot, cached)) => {
+                    let initial = self.account.is_none() || self.cached;
+                    // Preserve the selected record across a background data reorder,
+                    // without leaving an old revealed secret visible.
+                    let selected = if background {
+                        self.selected
+                            .and_then(|i| self.items.get(i))
+                            .and_then(|old| {
+                                let id = old.raw["id"].as_str()?;
+                                items
+                                    .iter()
+                                    .position(|item| item.raw["id"].as_str() == Some(id))
+                            })
+                    } else {
+                        None
+                    };
+                    if background {
+                        self.popup.rebind(&self.items, &items);
+                    }
+                    self.auto_sync.loaded(Instant::now(), cached);
+                    self.snapshot = Some(snapshot);
+                    self.native_resume = None;
+                    self.challenge = None;
+                    if !background || self.message != "Copied" {
+                        self.message = "";
+                    }
                     self.pin_attempts = 0;
-                    if !cached && (self.account.is_none() || self.cached) {
+                    if !cached && initial {
                         self.saved = account.saved.clone();
                         if let Some(saved) = &self.saved {
                             self.eu = saved.eu();
@@ -280,6 +359,10 @@ impl State {
                             if let Err(message) = saved.store() {
                                 self.message = message
                             }
+                        } else if account.native_mode() {
+                            self.disable_pin();
+                            // Native cryptographic mode is an implementation detail,
+                            // not a warning. Partial records have a separate warning UI.
                         } else {
                             self.message = "No refresh token. Sign in again after locking."
                         }
@@ -293,20 +376,40 @@ impl State {
                     }
                     self.cached = cached;
                     self.folders = folders;
-                    self.popup = Default::default();
+                    if !background {
+                        self.popup = Default::default();
+                    }
                     self.account = Some(account);
                     self.items = items;
                     if !self.cached {
                         self.icons.load(&self.items, self.eu)
                     }
                     self.editor = None;
-                    self.select(None);
+                    self.folder_editor = None;
+                    self.select(selected);
                     self.password.clear_and_hide();
                     self.code.clear_and_hide();
                     self.step = 0;
                 }
                 Err(message) => {
+                    if self.account.is_some() {
+                        self.auto_sync.failed(Instant::now());
+                    }
+                    if matches!(
+                        message,
+                        bitwarden::V2_STATE_CHANGED | bitwarden::V2_SESSION_EXPIRED
+                    ) && (self.native_mode() || self.native_resume.is_some())
+                    {
+                        self.lock();
+                        self.native_resume = None;
+                        self.message = message;
+                        return;
+                    }
                     self.message = message;
+                    if message == bitwarden::UPGRADE_REQUIRED && self.step > 0 {
+                        self.challenge = None;
+                        self.step = 0;
+                    }
                     if message == bitwarden::BAD_PIN {
                         self.pin_attempts += 1;
                         if self.pin_attempts >= 5 {
@@ -321,6 +424,17 @@ impl State {
                 }
             }
         }
+        let blocked = self.busy()
+            || self.editor.is_some()
+            || self.folder_editor.is_some()
+            || self.popup.editing
+            || self.confirm;
+        if self
+            .auto_sync
+            .ready(Instant::now(), self.account.is_some(), blocked)
+        {
+            self.refresh(true);
+        }
     }
     fn run(&mut self, job: impl FnOnce() -> bitwarden::Result<Response> + Send + 'static) {
         let (send, recv) = mpsc::channel();
@@ -331,6 +445,19 @@ impl State {
     }
     pub fn login(&mut self) {
         if self.busy() {
+            return;
+        }
+        if let Some(resume) = self.native_resume.clone() {
+            if self.password.is_empty() {
+                self.message = "Enter your master password.";
+                return;
+            }
+            let password = self
+                .password
+                .expose_secret(|value| SecretString::from(value));
+            self.password.clear_and_hide();
+            self.message = "Unlocking…";
+            self.run(move || resume.unlock(password));
             return;
         }
         if let Some(saved) = self.saved.clone() {
@@ -381,7 +508,74 @@ impl State {
         self.message = "Connecting to Bitwarden…";
         self.run(move || bitwarden::login(email, password, eu));
     }
+    pub fn locked_email(&self) -> Option<&str> {
+        self.native_resume
+            .as_ref()
+            .map(|r| r.email())
+            .or_else(|| self.saved.as_ref().map(|s| s.email()))
+    }
+    pub fn native_encryption(&self) -> Option<&'static str> {
+        self.account
+            .as_ref()
+            .and_then(|account| account.native_encryption())
+    }
+    pub fn sync_status(&self) -> String {
+        if self.cached {
+            return "Cached snapshot · reconnecting when available".into();
+        }
+        if self.auto_sync.failures > 0 {
+            return "Sync failed · automatic retry scheduled".into();
+        }
+        if self.busy() {
+            return "Syncing or processing a change…".into();
+        }
+        match self.auto_sync.last_success {
+            Some(last) => {
+                let elapsed = last.elapsed().as_secs();
+                if elapsed < 60 {
+                    "Last sync: just now".into()
+                } else {
+                    format!("Last sync: {} min ago", elapsed / 60)
+                }
+            }
+            None => "Last sync: not available".into(),
+        }
+    }
+    pub fn native_unreadable(&self) -> usize {
+        self.account
+            .as_ref()
+            .map_or(0, |account| account.native_unreadable())
+    }
+    pub fn native_mode(&self) -> bool {
+        self.account
+            .as_ref()
+            .is_some_and(|account| account.native_mode())
+    }
+    fn refresh(&mut self, background: bool) {
+        if self.busy() {
+            return;
+        }
+        let Some(account) = self.account.clone() else {
+            return;
+        };
+        if !background {
+            self.message = "Syncing…";
+        }
+        self.background_refresh = background;
+        let cached = self.cached;
+        self.run(move || {
+            if cached {
+                account.reconnect()
+            } else {
+                account.sync()
+            }
+        });
+    }
     pub fn sync(&mut self, change: Option<Change>) {
+        if change.is_none() {
+            self.refresh(false);
+            return;
+        }
         if self.busy() {
             return;
         }
@@ -390,24 +584,50 @@ impl State {
         };
         self.message = "Syncing…";
         if self.cached {
-            if change.is_some() {
-                self.message = "Sync before making changes.";
-                return;
-            }
-            self.run(move || account.reconnect());
+            self.message = "Sync before making changes.";
             return;
         }
         self.run(move || {
-            if let Some(change) = &change {
+            let receipt = if let Some(change) = &change {
                 account.change(change)?
-            }
+            } else {
+                None
+            };
             let response = account.sync()?;
-            if let Some(Change::Save(expected)) = change
-                && !expected.raw["id"].is_null()
-                && let Response::Loaded(_, items, ..) = &response
-                && !items.iter().any(|actual| expected.matches_edit(actual))
+            if let Some(change) = change
+                && let Response::Loaded(_, items, folders, ..) = &response
             {
-                return Err("Edit not confirmed. Check the item in Bitwarden.");
+                match change {
+                    Change::Save(mut expected) => {
+                        if let Some(id) = receipt.as_ref() {
+                            expected.raw["id"] = serde_json::json!(id);
+                        }
+                        if !expected.raw["id"].is_null()
+                            && !items.iter().any(|actual| expected.matches_edit(actual))
+                        {
+                            return Err("Edit not confirmed. Check the item in Bitwarden.");
+                        }
+                    }
+                    Change::FolderSave { name, .. } => {
+                        if let Some(id) = receipt.as_ref()
+                            && !folders.iter().any(|folder| {
+                                folder.id == *id && folder.name() == name.expose_secret()
+                            })
+                        {
+                            return Err("Folder change unconfirmed. Sync before retrying.");
+                        }
+                    }
+                    Change::Trash(_) | Change::Restore(_) => {
+                        if let Some(id) = receipt.as_ref()
+                            && !items.iter().any(|item| {
+                                item.raw["id"].as_str() == Some(id.as_str())
+                                    && item.deleted == matches!(change, Change::Trash(_))
+                            })
+                        {
+                            return Err("Change not confirmed. Sync before retrying.");
+                        }
+                    }
+                }
             }
             Ok(response)
         });
@@ -513,4 +733,58 @@ impl State {
         use openwarden::ExposeSecret;
         self.copy.as_ref().map(|copy| copy.value.expose_secret())
     }
+}
+
+#[test]
+fn post_auth_failure_discards_consumed_verification_and_password() {
+    let mut state = State::new();
+    state.step = 1;
+    state.password = SecretInput::new("synthetic fixture password");
+    state.code = SecretInput::new("000000");
+    let (send, receive) = mpsc::channel();
+    state.pending = Some(receive);
+    send.send(Ok(Response::AuthenticatedFailure(
+        "Synthetic V2 failure [S1].",
+    )))
+    .unwrap();
+    state.tick();
+    assert_eq!(state.step, 0);
+    assert!(state.password.is_empty() && state.code.is_empty() && state.challenge.is_none());
+    assert_eq!(state.message, "Synthetic V2 failure [S1].");
+}
+
+#[test]
+fn auto_sync_uses_monotonic_interval_and_backoff() {
+    let start = Instant::now();
+    let mut scheduler = AutoSync::default();
+    assert!(!scheduler.ready(start, true, false));
+    scheduler.loaded(start, false);
+    assert!(!scheduler.ready(start + Duration::from_secs(179), true, false));
+    let due = start + Duration::from_secs(180);
+    assert!(scheduler.ready(due, true, false));
+    assert!(!scheduler.ready(due, false, false));
+    assert!(!scheduler.ready(due, true, true)); // busy, editing or confirmation
+    scheduler.failed(due);
+    assert!(!scheduler.ready(due + Duration::from_secs(359), true, false));
+    assert!(scheduler.ready(due + Duration::from_secs(360), true, false));
+    for _ in 0..10 {
+        scheduler.failed(due);
+    }
+    assert!(scheduler.ready(due + Duration::from_secs(1800), true, false));
+    scheduler.loaded(due, false);
+    assert!(scheduler.ready(due + Duration::from_secs(180), true, false));
+    scheduler.loaded(due, true);
+    assert!(scheduler.ready(due, true, false)); // cached unlock reconnects immediately
+}
+
+#[test]
+fn lock_drops_pending_refresh_and_schedule() {
+    let mut state = State::new();
+    state.auto_sync.loaded(Instant::now(), false);
+    state.background_refresh = true;
+    let (send, receive) = mpsc::channel();
+    state.pending = Some(receive);
+    state.lock();
+    assert!(!state.busy() && !state.background_refresh && state.auto_sync.due.is_none());
+    assert!(send.send(Err("synthetic stale response")).is_err());
 }

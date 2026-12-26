@@ -25,9 +25,48 @@ pub(super) fn status(s: &State, t: &Theme) -> El {
         _ if s.busy() => (s.message, t.muted),
         _ => (s.message, t.danger),
     };
-    text(label.to_owned())
-        .font(TextStyle::new(12., 500.))
-        .color(color)
+    let lines = status_lines(label);
+    let mut block = col().gap(2.);
+    for line in lines {
+        block = block.child(text(line).font(TextStyle::new(12., 500.)).color(color));
+    }
+    block
+}
+fn status_lines(label: &str) -> Vec<String> {
+    // The same status element is used in narrow login cards and the menu bar.
+    // Build bounded word-wrapped lines so longer errors cannot overflow either.
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in label.split_whitespace() {
+        if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > 34 {
+            lines.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        if word.chars().count() > 34 {
+            line.extend(word.chars().take(33));
+            line.push('…');
+        } else {
+            line.push_str(word);
+        }
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+#[test]
+fn error_lines_fit_narrow_form() {
+    let value = "Cannot decrypt this vault. Check the account and key format.";
+    let lines = status_lines(value);
+    assert!(lines.len() > 1 && lines.iter().all(|line| line.chars().count() <= 34));
+    assert_eq!(lines.join(" "), value);
+    assert!(
+        status_lines(&"x".repeat(100))
+            .iter()
+            .all(|line| line.chars().count() <= 34)
+    );
 }
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let t = Theme::new(cx.system_dark());
@@ -66,7 +105,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     body = body
         .child(super::sidebar::view(s, &t))
         .child(el().w(1.).h_full().fill(t.border));
-    if let Some(e) = &s.editor
+    if let Some(editor) = &s.folder_editor {
+        body = body.child(super::folder_editor::view(editor, &t, s));
+    } else if let Some(e) = &s.editor
         && !s.popup.editing
     {
         body = body.child(editor::view(e, &t, s))
@@ -79,7 +120,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .child(detail(s, &t));
     }
     let mut out = root.child(body);
-    if s.cached {
+    if s.native_unreadable() > 0 {
+        out = out.child(partial_records(&t, s))
+    } else if s.cached {
         out = out.child(cached(&t))
     }
     if !s.message.is_empty() {
@@ -95,6 +138,22 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         )
     }
     out
+}
+pub(super) fn partial_records(t: &Theme, s: &State) -> El {
+    col()
+        .px(14.)
+        .py(8.)
+        .gap(4.)
+        .fill(t.side)
+        .child(
+            text(format!(
+                "{} encrypted records could not be read.",
+                s.native_unreadable()
+            ))
+            .font(TextStyle::new(12., 500.))
+            .color(t.danger),
+        )
+        .child(t.meta("Use Bitwarden for the complete vault."))
 }
 pub(super) fn cached(t: &Theme) -> El {
     row()
@@ -129,11 +188,15 @@ pub(super) fn login(s: &State, t: &Theme) -> El {
         .border(1., t.border)
         .child(art.child(logo(s, 108.)));
     let style = TextStyle::new(13., 400.);
-    if let Some(saved) = &s.saved {
-        let label = if s.use_pin { "PIN" } else { "Master password" };
+    if let Some(email) = s.locked_email() {
+        let label = if s.use_pin && s.saved.is_some() {
+            "PIN"
+        } else {
+            "Master password"
+        };
         panel = panel
             .child(t.title("Unlock vault"))
-            .child(t.meta(saved.email()))
+            .child(t.meta(email))
             .child(
                 t.field(
                     secret_input(&s.password, style)
@@ -146,7 +209,7 @@ pub(super) fn login(s: &State, t: &Theme) -> El {
     } else if s.step == 0 {
         panel = panel
             .child(t.title("Sign in to vault"))
-            .child(t.meta("Connect your personal Bitwarden account."))
+            .child(t.meta("Native SDK · encryption detected automatically."))
             .child(
                 t.field(
                     text_input(&s.email, style)
@@ -212,7 +275,7 @@ pub(super) fn login(s: &State, t: &Theme) -> El {
         panel = panel.child(
             t.button(
                 "submit",
-                if s.saved.is_some() {
+                if s.locked_email().is_some() {
                     "Unlock"
                 } else if s.step == 0 {
                     "Sign in"
@@ -225,7 +288,7 @@ pub(super) fn login(s: &State, t: &Theme) -> El {
             .w_full(),
         )
     }
-    if s.saved.is_some() && !s.busy() {
+    if s.locked_email().is_some() && !s.busy() {
         let mut actions = row().items_center().gap(8.);
         if s.pin.is_some() {
             actions = actions.child(t.button(

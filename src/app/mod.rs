@@ -1,5 +1,6 @@
 mod editor;
 mod favicons;
+mod folder_editor;
 mod icons;
 mod popup;
 mod sidebar;
@@ -27,6 +28,7 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Command('l') => s.lock(),
         Key::Escape if s.page == 3 => s.page = 0,
         _ if s.page == 3 => return false,
+        Key::Escape if s.folder_editor.is_some() => s.folder_editor = None,
         Key::Escape if s.editor.is_some() => s.editor = None,
         Key::Escape if s.step != 0 => s.lock(),
         Key::Enter if s.account.is_none() => s.login(),
@@ -148,6 +150,7 @@ pub fn run() {
         s.password.clear_and_hide();
         s.code.clear_and_hide();
         s.editor = None;
+        s.folder_editor = None;
         s.query = rune::TextEdit::new("");
         s.confirm = false;
     });

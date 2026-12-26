@@ -350,8 +350,22 @@ fn settings(s: &State, t: &Theme) -> El {
             ));
         }
     }
-    let account = group(t)
+    let mut sync = group(t)
         .child(t.option("sync", "Sync now", &GENERATOR, false, |s| s.sync(None)))
+        .child(row().px(10.).child(t.meta(&s.sync_status())))
+        .child(
+            row()
+                .px(10.)
+                .child(t.meta("Automatic sync every 3 minutes")),
+        );
+    if let Some(mode) = s.native_encryption() {
+        sync = sync.child(
+            row()
+                .px(10.)
+                .child(t.meta(&format!("Bitwarden encryption: {mode}"))),
+        );
+    }
+    let account = group(t)
         .child(
             t.option("updates", "Check for updates", &ARROW, false, |s| {
                 s.updates.check(true);
@@ -385,6 +399,7 @@ fn settings(s: &State, t: &Theme) -> El {
                         .child(t.meta("Shares website domains with Bitwarden’s icon service.")),
                 ),
         )
+        .child(sync)
         .child(account)
 }
 

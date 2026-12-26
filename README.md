@@ -15,6 +15,21 @@ It connects directly to Bitwarden US or EU without the Bitwarden CLI.
 remote records. Live sign-in and sync have been observed. Remote writes,
 session refresh and SSH key compatibility still need end-to-end testing.
 
+The local development build uses the pinned official Bitwarden SDK for native
+V1 and V2 accounts, with authenticated account-state verification and supported
+personal item creation, editing, favorites, folder creation/rename, soft-delete
+and restore. It preserves known fields and refuses unsupported records rather
+than risking loss. Live authentication and sync have been observed; writes
+are tested only against synthetic local fixtures, not a live vault. Attachments,
+passkeys, SSH private-key creation or editing, organizations and permanent
+deletion are not supported. Lock/unlock retains only the encrypted native
+refresh credential in memory; PIN, offline and restart-resume are not enabled. Unlock fetches a fresh snapshot,
+and Vault syncs automatically every three minutes while unlocked. Background
+refresh pauses during editing and backs off on failed requests.
+This SDK-linked source is licensed under GPL-3.0-only. See [LICENSE](LICENSE) and
+[third-party notices](THIRD_PARTY_NOTICES.md). The current downloadable release
+predates this migration; no new public binary has been published.
+
 Open the disk image and drag **vault.app** to **Applications**. Requires
 macOS 15 or later. This build is ad hoc signed and unnotarized, so macOS may
 block it. The packaged app checks GitHub Releases on startup and asks before

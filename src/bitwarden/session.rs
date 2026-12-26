@@ -14,6 +14,7 @@ pub const BAD_PIN: &str = "Incorrect PIN.";
 pub struct Saved(Value);
 
 impl Saved {
+    #[cfg(test)]
     pub fn new(
         email: &str,
         eu: bool,
@@ -106,7 +107,8 @@ impl Saved {
                 client: client()?,
                 api: format!("https://api.{domain}"),
                 token: SecretString::from(""),
-                key,
+                key: Some(key),
+                native: None,
                 saved: Some(self),
             })
             .decode(snapshot, true);
@@ -137,6 +139,13 @@ impl Saved {
             .send()
             .map_err(|_| NETWORK)?;
         if matches!(response.status().as_u16(), 400 | 401 | 403) {
+            // Refresh can independently encounter a server compatibility gate.
+            if response
+                .json::<Value>()
+                .is_ok_and(|body| requires_upgrade(&body))
+            {
+                return Err(UPGRADE_REQUIRED);
+            }
             return Err("Session expired. Sign out and sign in again.");
         }
         let body: Value = response
@@ -152,7 +161,8 @@ impl Saved {
             client,
             api: format!("https://api.{domain}"),
             token,
-            key,
+            key: Some(key),
+            native: None,
             saved: Some(self),
         })
         .sync()
@@ -195,10 +205,11 @@ impl Pin {
 impl Account {
     pub fn reconnect(&self) -> Result<Response> {
         let saved = self.saved.clone().ok_or(FORMAT)?;
-        saved.refresh(SymmetricKey::from_bytes(self.key.to_bytes().as_ref()).map_err(|_| CRYPTO)?)
+        let key = self.key.as_ref().ok_or(native::READ_ONLY)?;
+        saved.refresh(SymmetricKey::from_bytes(key.to_bytes().as_ref()).map_err(|_| CRYPTO)?)
     }
     pub fn set_pin(&self, pin: &SecretString) -> Result<Pin> {
-        Pin::wrap(&self.key, pin)
+        Pin::wrap(self.key.as_ref().ok_or(native::READ_ONLY)?, pin)
     }
 }
 

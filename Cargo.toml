@@ -3,11 +3,21 @@ name = "vault"
 version = "0.1.1"
 edition = "2024"
 publish = false
-license = "MIT"
+license = "GPL-3.0-only"
 
 [dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "22b484a2f18bfcabee83166f44f3e084381db019" }
 openwarden = { version = "=0.1.1", default-features = false }
+bitwarden-core = { git = "https://github.com/bitwarden/sdk-internal", rev = "1de9a6a8fa3a2839601cf5b0789cde2611406f2b", features = ["internal"] }
+bitwarden-crypto = { git = "https://github.com/bitwarden/sdk-internal", rev = "1de9a6a8fa3a2839601cf5b0789cde2611406f2b" }
+bitwarden-vault = { git = "https://github.com/bitwarden/sdk-internal", rev = "1de9a6a8fa3a2839601cf5b0789cde2611406f2b" }
+bitwarden-api-api = { git = "https://github.com/bitwarden/sdk-internal", rev = "1de9a6a8fa3a2839601cf5b0789cde2611406f2b" }
+bitwarden-api-identity = { git = "https://github.com/bitwarden/sdk-internal", rev = "1de9a6a8fa3a2839601cf5b0789cde2611406f2b" }
+bitwarden-uuid = { git = "https://github.com/bitwarden/sdk-internal", rev = "1de9a6a8fa3a2839601cf5b0789cde2611406f2b" }
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+async-trait = "0.1"
+chrono = "0.4"
+serde = { version = "1", features = ["derive"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "native-tls"] }
 serde_json = "1"
 base64 = "0.22"

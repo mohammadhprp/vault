@@ -141,6 +141,21 @@ pub fn view(s: &State, t: &Theme) -> El {
                 s.folders_hidden = !s.folders_hidden
             }),
     );
+    if !s.folders_hidden && s.native_mode() {
+        let mut tools =
+            row()
+                .gap(4.)
+                .px(6.)
+                .child(t.button("folder-new", "+ Folder", false, |s| {
+                    s.start_folder_editor(false)
+                }));
+        if s.folder.as_ref().is_some_and(|id| !id.is_empty()) {
+            tools = tools.child(t.button("folder-rename", "Rename", false, |s| {
+                s.start_folder_editor(true)
+            }));
+        }
+        nav = nav.child(tools);
+    }
     if !s.folders_hidden {
         for folder in &s.folders {
             let id = folder.id.clone();
@@ -222,7 +237,6 @@ pub fn view(s: &State, t: &Theme) -> El {
                         s.select(None)
                     }),
                 )
-                .child(t.icon_button("sync", "Sync vault", &icons::GENERATOR, |s| s.sync(None)))
                 .child(space())
                 .child(
                     row()

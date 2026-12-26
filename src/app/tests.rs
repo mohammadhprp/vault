@@ -187,3 +187,19 @@ fn clicks_switch_input_between_email_and_master_password() {
     );
     assert_eq!(rt.state.email.text.len(), "demo@example.invalidx".len());
 }
+
+#[test]
+fn fresh_login_has_one_automatic_sdk_encryption_flow() {
+    let mut rt = Runtime::new(
+        State::new(),
+        popup::view,
+        (408., 570.),
+        Env {
+            system_dark: true,
+            scale: 1.,
+        },
+    );
+    rt.frame(0.);
+    assert!(rt.find("encryption-mode").is_none());
+    assert!(rt.find("email").is_some() && rt.find("password").is_some());
+}

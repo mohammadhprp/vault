@@ -1,8 +1,10 @@
 mod items;
+mod native;
 mod session;
 use crate::core;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 pub use items::{Change, Folder, Item};
+pub use native::NativeResume;
 use openwarden::{EncString, ExposeSecret, Kdf, KdfPolicy, MasterKey, SecretString, SymmetricKey};
 use reqwest::blocking::Client;
 use serde_json::{Value, json};
@@ -13,15 +15,51 @@ pub type Result<T> = std::result::Result<T, &'static str>;
 const NETWORK: &str = "Cannot reach Bitwarden. Check your connection.";
 const FORMAT: &str = "Unsupported Bitwarden response.";
 const CRYPTO: &str = "Cannot decrypt this vault. Check the account and key format.";
+pub const V2_STATE_CHANGED: &str = "Account encryption state changed. Sign in again.";
+pub const V2_SESSION_EXPIRED: &str =
+    "Bitwarden session expired or access was revoked. Sign in again.";
+pub const UPGRADE_REQUIRED: &str = "Bitwarden requires a newer encryption protocol. This version of Vault is not compatible; use the current official Bitwarden client.";
+
+// Bitwarden can return its identity error at the top level or inside ErrorModel.
+// Inspect known fields only; never display or log raw authentication responses.
+fn identity_message(body: &Value) -> impl Iterator<Item = &str> {
+    [
+        "/ErrorModel/Message",
+        "/errorModel/message",
+        "/error_description",
+        "/Message",
+        "/message",
+    ]
+    .into_iter()
+    .filter_map(|path| body.pointer(path).and_then(Value::as_str))
+}
+
+fn requires_upgrade(body: &Value) -> bool {
+    body.get("error").and_then(Value::as_str) == Some("invalid_client_version")
+        || identity_message(body).any(|message| {
+            message
+                .trim()
+                .trim_end_matches('.')
+                .eq_ignore_ascii_case("Please update your app to continue using Bitwarden")
+        })
+}
 pub struct Account {
     client: Client,
     api: String,
     token: SecretString,
-    key: SymmetricKey,
+    key: Option<SymmetricKey>,
+    native: Option<native::Session>,
     pub saved: Option<Saved>,
+}
+impl Account {
+    pub fn native_mode(&self) -> bool {
+        self.native.is_some()
+    }
 }
 pub enum Response {
     Verify(i32, std::sync::Arc<SignIn>),
+    // The one-time code was accepted; the credential-bearing pending state must be discarded.
+    AuthenticatedFailure(&'static str),
     Loaded(
         std::sync::Arc<Account>,
         Vec<Item>,
@@ -55,11 +93,8 @@ fn number(obj: &Value, k: &str) -> Option<u32> {
 }
 
 fn challenge(body: &Value) -> i32 {
-    let message = body
-        .pointer("/ErrorModel/Message")
-        .or_else(|| body.pointer("/errorModel/message"))
-        .or_else(|| body.get("error_description"))
-        .and_then(Value::as_str)
+    let message = identity_message(body)
+        .next()
         .unwrap_or_default()
         .to_lowercase();
     let mut providers = 0;
@@ -83,6 +118,9 @@ fn challenge(body: &Value) -> i32 {
 // ciphers. Keep the actual vault build version in the User-Agent.
 const SYNC_VERSION: &str = "2024.12.0";
 fn client() -> Result<Client> {
+    client_with_version(SYNC_VERSION)
+}
+fn client_with_version(version: &'static str) -> Result<Client> {
     let mut headers = reqwest::header::HeaderMap::new();
     headers.insert(
         "bitwarden-client-name",
@@ -90,7 +128,7 @@ fn client() -> Result<Client> {
     );
     headers.insert(
         "bitwarden-client-version",
-        reqwest::header::HeaderValue::from_static(SYNC_VERSION),
+        reqwest::header::HeaderValue::from_static(version),
     );
     Client::builder()
         .default_headers(headers)
@@ -117,45 +155,13 @@ pub struct SignIn {
     client: Client,
     email: String,
     eu: bool,
-    pre: Value,
-    wrapping: SymmetricKey,
+    native: native::Pending,
     hash: SecretString,
     id: String,
 }
 
 pub fn login(email: String, password: SecretString, eu: bool) -> Result<Response> {
-    let domain = if eu { "bitwarden.eu" } else { "bitwarden.com" };
-    let identity = format!("https://identity.{domain}");
-    let client = client()?;
-    let response = client
-        .post(format!("{identity}/accounts/prelogin"))
-        .json(&json!({"email":email}))
-        .send()
-        .map_err(|_| "Cannot reach Bitwarden prelogin.")?;
-    if response.status().as_u16() == 429 {
-        return Err("Too many attempts. Wait before trying again.");
-    }
-    let pre: Value = response
-        .error_for_status()
-        .map_err(|_| "Bitwarden rejected prelogin.")?
-        .json()
-        .map_err(|_| FORMAT)?;
-    let kdf = kdf(&pre)?;
-    let master = MasterKey::derive(&password, &email, &kdf, &KdfPolicy::default())
-        .map_err(|_| "Account key settings outside supported limits.")?;
-    let hash = master.password_hash(&password);
-    drop(password);
-    let id = device()?;
-    std::sync::Arc::new(SignIn {
-        client,
-        email,
-        eu,
-        pre,
-        wrapping: master.stretch(),
-        hash,
-        id,
-    })
-    .submit(0, SecretString::from(""))
+    native::login(email, password, eu, device()?)
 }
 
 impl SignIn {
@@ -201,10 +207,9 @@ impl SignIn {
             client,
             email,
             eu,
-            pre,
-            wrapping,
             hash,
             id,
+            native,
         } = self.as_ref();
         let domain = if *eu { "bitwarden.eu" } else { "bitwarden.com" };
         let api = format!("https://api.{domain}");
@@ -216,8 +221,13 @@ impl SignIn {
             return Err("Too many attempts. Wait before trying again.");
         }
         let success = response.status().is_success();
-        let body: Value = response.json().map_err(|_| FORMAT)?;
+        let body: Value = response
+            .json()
+            .map_err(|_| "Unsupported Bitwarden authentication response.")?;
         if !success {
+            if requires_upgrade(&body) {
+                return Err(UPGRADE_REQUIRED);
+            }
             let next = challenge(&body);
             if next == 4 {
                 return Err("This account requires an unsupported authentication method.");
@@ -236,33 +246,62 @@ impl SignIn {
                 "Code rejected or expired. Try again."
             });
         }
-        let wrapped = body
-            .pointer("/UserDecryptionOptions/MasterPasswordUnlock/MasterKeyWrappedUserKey")
-            .or_else(|| {
-                body.pointer("/userDecryptionOptions/masterPasswordUnlock/masterKeyWrappedUserKey")
-            })
-            .or_else(|| body.get("Key"))
-            .or_else(|| body.get("key"))
-            .and_then(Value::as_str)
-            .ok_or(FORMAT)?;
-        let key = wrapped
-            .parse::<EncString>()
-            .and_then(|v| v.decrypt_key(wrapping))
-            .map_err(|_| CRYPTO)?;
-        let token = SecretString::from(body["access_token"].as_str().ok_or(FORMAT)?);
-        let saved = body["refresh_token"]
-            .as_str()
-            .map(|refresh| Saved::new(email, *eu, pre, wrapped, refresh, &key))
-            .transpose()?;
-        std::sync::Arc::new(Account {
-            saved,
-            client: client.clone(),
-            api,
-            key,
-            token,
+        // A successful token is authenticated, but the actual V1/V2 encryption
+        // mode is only chosen by the SDK from the account's protected state.
+        // No second legacy token request and no silent cryptographic fallback.
+        let result = (|| {
+            if [
+                "ForcePasswordReset",
+                "forcePasswordReset",
+                "ResetMasterPassword",
+                "resetMasterPassword",
+                "ApiUseKeyConnector",
+                "apiUseKeyConnector",
+            ]
+            .into_iter()
+            .any(|key| body[key] == true)
+            {
+                return Err(
+                    "This account needs an unsupported security action. Use the official Bitwarden client.",
+                );
+            }
+            let token = SecretString::from(
+                body["access_token"]
+                    .as_str()
+                    .ok_or("Unsupported Bitwarden authentication token response.")?,
+            );
+            let refresh = body["refresh_token"].as_str().map(SecretString::from);
+            let expires = body["expires_in"].as_u64();
+            native.finish(self.as_ref(), api, token, refresh, expires)
+        })();
+        Ok(match result {
+            Ok(response) => response,
+            Err(message) => Response::AuthenticatedFailure(message),
         })
-        .sync()
     }
+}
+
+#[test]
+fn upgrade_required_is_not_a_password_or_verification_error() {
+    let message = "Please update your app to continue using Bitwarden";
+    for body in [
+        json!({"Message": message}),
+        json!({"error":"invalid_client_version"}),
+        json!({"message": message}),
+        json!({"ErrorModel": {"Message": message}}),
+        json!({"errorModel": {"message": message}}),
+        json!({"error_description": message}),
+        json!({"error_description": "invalid_grant", "ErrorModel": {"Message": message}}),
+    ] {
+        assert!(requires_upgrade(&body));
+    }
+    assert!(!requires_upgrade(
+        &json!({"Message":"Invalid username or password."})
+    ));
+    assert!(!requires_upgrade(
+        &json!({"Message":"New device verification required."})
+    ));
+    assert!(!requires_upgrade(&Value::Null));
 }
 
 #[test]
@@ -280,8 +319,7 @@ fn verification_reuses_device_and_submits_to_token_endpoint() {
         client: client().unwrap(),
         email: "demo@example.invalid".into(),
         eu: false,
-        pre: Value::Null,
-        wrapping: SymmetricKey::generate().unwrap(),
+        native: native::fixture_pending(),
         hash: SecretString::from("synthetic"),
         id: "sample-device".into(),
     };

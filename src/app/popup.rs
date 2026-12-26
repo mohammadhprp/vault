@@ -27,6 +27,23 @@ pub struct Panel {
     pub(super) editing: bool,
 }
 
+impl Panel {
+    pub(super) fn rebind(
+        &mut self,
+        old: &[crate::bitwarden::Item],
+        new: &[crate::bitwarden::Item],
+    ) {
+        self.detail = self.detail.and_then(|i| old.get(i)).and_then(|item| {
+            let id = item.raw["id"].as_str()?;
+            new.iter()
+                .position(|row| row.raw["id"].as_str() == Some(id))
+        });
+        self.reveal = None;
+        self.actions = None;
+        self.cursor = None;
+    }
+}
+
 fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     s.touch();
     match event.key {
@@ -98,7 +115,7 @@ pub fn install(app: &mut App<State>) -> Option<Arc<Mutex<Option<Tray>>>> {
                             "find"
                         } else if s.step != 0 {
                             "code"
-                        } else if s.saved.is_some() {
+                        } else if s.locked_email().is_some() {
                             "password"
                         } else {
                             "email"
@@ -122,7 +139,10 @@ pub fn install(app: &mut App<State>) -> Option<Arc<Mutex<Option<Tray>>>> {
                 }
             }),
     );
-    if std::env::args().skip(1).any(|a| a.starts_with("--")) {
+    if std::env::args()
+        .skip(1)
+        .any(|a| a.starts_with("--") && a != "--vault-smoke-test")
+    {
         return None;
     }
     let holder: Arc<Mutex<Option<Tray>>> = Arc::default();
@@ -308,7 +328,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         results(s, &t)
     };
     panel = panel.child(content);
-    if s.cached {
+    if s.native_unreadable() > 0 {
+        panel = panel.child(super::ui::partial_records(&t, s))
+    } else if s.cached {
         panel = panel.child(super::ui::cached(&t))
     }
     if !s.message.is_empty() {
@@ -532,4 +554,30 @@ fn details(s: &State, t: &Theme, i: usize) -> El {
             s.popup.reveal = None
         })))
         .child(super::ui::item_view(s, t, i, pane, true))
+}
+
+#[test]
+fn background_sync_rebinds_detail_without_revealing_secrets() {
+    use crate::bitwarden::Item;
+    let item = |id: &str| Item {
+        kind: 1,
+        favorite: false,
+        deleted: false,
+        fields: Default::default(),
+        raw: serde_json::json!({"id":id}),
+    };
+    let old = vec![item("a"), item("b")];
+    let new = vec![item("b"), item("a")];
+    let mut panel = Panel {
+        detail: Some(0),
+        reveal: Some((0, "password".into())),
+        actions: Some(0),
+        cursor: Some(0),
+        ..Default::default()
+    };
+    panel.rebind(&old, &new);
+    assert_eq!(panel.detail, Some(1));
+    assert!(panel.reveal.is_none() && panel.actions.is_none() && panel.cursor.is_none());
+    panel.rebind(&new, &[item("b")]);
+    assert!(panel.detail.is_none());
 }
