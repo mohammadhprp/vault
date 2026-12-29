@@ -114,10 +114,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else if matches!(s.page, 1 | 2) {
         body = body.child(super::tools::view(s, &t, s.page, false))
     } else {
+        let results = s.results();
         body = body
-            .child(list(s, &t))
+            .child(list(s, &t, &results))
             .child(el().w(1.).h_full().fill(t.border))
-            .child(detail(s, &t));
+            .child(detail(s, &t, &results));
     }
     let mut out = root.child(body);
     if s.native_unreadable() > 0 {
@@ -319,7 +320,7 @@ pub(super) fn login(s: &State, t: &Theme) -> El {
     panel
 }
 
-fn list(s: &State, t: &Theme) -> El {
+fn list(s: &State, t: &Theme, results: &[usize]) -> El {
     let mut panel = col().h_full().gap(8.).padding(12.);
     panel = panel.w(300.);
     let heading = s
@@ -350,11 +351,10 @@ fn list(s: &State, t: &Theme) -> El {
     let mut rows = col().key("results").grow(1.).min_h(0.).scroll(ScrollSpec {
         stick_bottom: false,
     });
-    let results = s.results();
     if results.is_empty() {
         rows = rows.child(t.meta("No matching items"))
     }
-    for i in results {
+    for &i in results {
         let item = &s.items[i];
         let name = item.get("name");
         let sub = if item.kind == 5 && !item.get("keyFingerprint").is_empty() {
@@ -404,7 +404,7 @@ fn list(s: &State, t: &Theme) -> El {
     panel.child(rows)
 }
 
-fn detail(s: &State, t: &Theme) -> El {
+fn detail(s: &State, t: &Theme, results: &[usize]) -> El {
     let pane = col()
         .grow(1.)
         .min_w(0.)
@@ -414,7 +414,7 @@ fn detail(s: &State, t: &Theme) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         });
-    let Some(i) = s.selected.filter(|i| s.results().contains(i)) else {
+    let Some(i) = s.selected.filter(|i| results.contains(i)) else {
         return pane
             .center()
             .child(logo(s, 88.))

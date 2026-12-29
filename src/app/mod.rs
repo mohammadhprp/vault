@@ -50,8 +50,9 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             }
         }
         Key::Enter => {
-            if let Some(&i) = s.results().first() {
-                s.select(s.selected.filter(|v| s.results().contains(v)).or(Some(i)));
+            let rows = s.results();
+            if let Some(&i) = rows.first() {
+                s.select(s.selected.filter(|v| rows.contains(v)).or(Some(i)));
             }
         }
         _ => return false,
@@ -161,7 +162,7 @@ pub fn run() {
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(Duration::from_millis(500));
-            ticker.update(|s, _| s.tick());
+            ticker.update_if(|s, _| s.tick());
         }
     });
     let _tray = popup::install(&mut app);

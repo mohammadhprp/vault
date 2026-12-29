@@ -41,11 +41,14 @@ impl Updates {
             let _ = tx.send(check());
         });
     }
-    pub fn poll(&mut self) {
-        let Some(rx) = &self.pending else { return };
+    /// True only when the view-visible update status changes.
+    pub fn poll(&mut self) -> bool {
+        let Some(rx) = &self.pending else {
+            return false;
+        };
         let result = match rx.try_recv() {
             Ok(r) => r,
-            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Empty) => return false,
             Err(_) => Err(ERROR),
         };
         self.pending = None;
@@ -57,6 +60,7 @@ impl Updates {
             Ok(None) => "You’re up to date.",
             Err(message) => message,
         };
+        true
     }
     pub fn banner(&self) -> Option<String> {
         if let Some(update) = &self.ready {

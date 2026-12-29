@@ -28,6 +28,18 @@ pub struct Panel {
 }
 
 impl Panel {
+    pub(super) fn clock_visible(&self, items: &[crate::bitwarden::Item]) -> bool {
+        !self.editing
+            && !self.add
+            && !self.filters
+            && self.tab != 1
+            && self.tab != 3
+            && self.detail.map_or(self.filter == 7, |i| {
+                items
+                    .get(i)
+                    .is_some_and(|item| !item.deleted && !item.get("totp").is_empty())
+            })
+    }
     pub(super) fn rebind(
         &mut self,
         old: &[crate::bitwarden::Item],
@@ -92,57 +104,74 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
+fn panel_spec() -> SharedWindowSpec<State> {
+    SharedWindowSpec::new("quick", "vault", SIZE, view)
+        // A nonactivating launcher can leave keyboard input with Terminal.
+        .options(
+            WindowOptions::default()
+                .borderless(true)
+                .transparent(true)
+                .resizable(false)
+                .always_on_top(true),
+        )
+        .on_key(key)
+        .on_focus(|s, focused, tx| {
+            s.popup_visible = focused;
+            if !focused {
+                tx.close_window()
+            } else {
+                tx.focus(
+                    if s.account.is_some() {
+                        "find"
+                    } else if s.step != 0 {
+                        "code"
+                    } else if s.locked_email().is_some() {
+                        "password"
+                    } else {
+                        "email"
+                    },
+                    false,
+                )
+            }
+        })
+        .on_close(|s, _| {
+            s.popup_visible = false;
+            if s.popup.editing {
+                s.editor = None
+            }
+            s.popup = Panel::default();
+            s.generated.clear_and_hide();
+            s.show_generated = false;
+            s.pin_setup = false;
+            s.new_pin.clear_and_hide();
+            s.confirm_pin.clear_and_hide();
+            if s.account.is_none() && !s.busy() && s.step == 0 {
+                s.password.clear_and_hide()
+            }
+        })
+}
+
+#[test]
+fn quick_panel_releases_native_window_on_close() {
+    assert!(!panel_spec().keep_running);
+}
+
 pub fn install(app: &mut App<State>) -> Option<Arc<Mutex<Option<Tray>>>> {
-    let panel = app.shared_window(
-        SharedWindowSpec::new("quick", "vault", SIZE, view)
-            // A nonactivating launcher can leave keyboard input with Terminal.
-            .options(
-                WindowOptions::default()
-                    .visible(false)
-                    .borderless(true)
-                    .transparent(true)
-                    .resizable(false)
-                    .always_on_top(true),
-            )
-            .keep_running()
-            .on_key(key)
-            .on_focus(|s, focused, tx| {
-                if !focused {
-                    tx.close_window()
-                } else {
-                    tx.focus(
-                        if s.account.is_some() {
-                            "find"
-                        } else if s.step != 0 {
-                            "code"
-                        } else if s.locked_email().is_some() {
-                            "password"
-                        } else {
-                            "email"
-                        },
-                        false,
-                    )
-                }
-            })
-            .on_close(|s, _| {
-                if s.popup.editing {
-                    s.editor = None
-                }
-                s.popup = Panel::default();
-                s.generated.clear_and_hide();
-                s.show_generated = false;
-                s.pin_setup = false;
-                s.new_pin.clear_and_hide();
-                s.confirm_pin.clear_and_hide();
-                if s.account.is_none() && !s.busy() && s.step == 0 {
-                    s.password.clear_and_hide()
-                }
-            }),
-    );
-    if std::env::args()
-        .skip(1)
+    // Register the fixture only for explicitly selected quick-access tooling. A real
+    // panel is opened on demand and released on close, never retained hidden at startup.
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if args
+        .iter()
         .any(|a| a.starts_with("--") && a != "--vault-smoke-test")
     {
+        #[cfg(debug_assertions)]
+        if args
+            .windows(2)
+            .any(|a| a[0] == "--window" && a[1] == "quick")
+            || args.iter().any(|a| a == "--list-windows")
+        {
+            app.shared_window(panel_spec());
+        }
         return None;
     }
     let holder: Arc<Mutex<Option<Tray>>> = Arc::default();
@@ -161,9 +190,18 @@ pub fn install(app: &mut App<State>) -> Option<Arc<Mutex<Option<Tray>>>> {
             TrayItem::Separator,
             TrayItem::action("quit", "Quit vault"),
         ]);
+    let active_panel = Arc::new(Mutex::new(None::<rune::WindowHandle>));
     let tray = Tray::new(spec, move |event| match event {
         TrayEvent::Activate { .. } => {
-            main.update(|s, _| s.tick());
+            main.update_if(|s, _| s.tick());
+            let Ok(mut active) = active_panel.lock() else {
+                return;
+            };
+            if let Some(panel) = active.as_ref().filter(|panel| !panel.is_closed()) {
+                panel.focus();
+                return;
+            }
+            let panel = main.open_shared_window(panel_spec());
             if let Some(holder) = weak.upgrade()
                 && let Ok(lock) = holder.lock()
                 && let Some([x, y, w, h]) = lock.as_ref().and_then(Tray::rect)
@@ -184,7 +222,7 @@ pub fn install(app: &mut App<State>) -> Option<Arc<Mutex<Option<Tray>>>> {
                     break;
                 }
             }
-            panel.open();
+            *active = Some(panel);
         }
         TrayEvent::Menu(id) => match id.as_str() {
             "open" => {

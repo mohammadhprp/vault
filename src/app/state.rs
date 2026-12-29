@@ -92,6 +92,7 @@ pub struct State {
     pub filter: i32,
     pub selected: Option<usize>,
     pub popup: super::popup::Panel,
+    pub(super) popup_visible: bool,
     pub main: Option<rune::AppHandle<State>>,
     pub page: i32,
     pub reveal: Option<String>,
@@ -112,6 +113,8 @@ pub struct State {
     auto_sync: AutoSync,
     background_refresh: bool,
     last: u64,
+    last_clock_second: u64,
+    last_sync_minute: Option<u64>,
     copy: Option<Copy>,
 }
 
@@ -146,6 +149,7 @@ impl State {
             filter: 0,
             selected: None,
             popup: super::popup::Panel::default(),
+            popup_visible: false,
             main: None,
             page: 0,
             reveal: None,
@@ -166,6 +170,8 @@ impl State {
             auto_sync: Default::default(),
             background_refresh: false,
             last: now(),
+            last_clock_second: now(),
+            last_sync_minute: None,
             copy: None,
         }
     }
@@ -281,13 +287,44 @@ impl State {
         self.message = "";
         self.last = now();
     }
-    pub fn tick(&mut self) {
-        self.updates.poll();
-        self.icons.poll();
-        let time = now();
+    // Only actual clock-dependent content needs an idle redraw. This avoids
+    // invalidating both native windows when locked or merely showing a list.
+    fn clock_dirty(&mut self, time: u64) -> bool {
+        let second_changed = time != self.last_clock_second;
+        self.last_clock_second = time;
+        let main_visible = self
+            .main
+            .as_ref()
+            .is_none_or(|h| h.is_visible() && h.is_minimized() != Some(true));
+        let main_otp = main_visible
+            && self.page == 0
+            && self.editor.is_none()
+            && self.folder_editor.is_none()
+            && self
+                .selected
+                .and_then(|i| self.items.get(i))
+                .is_some_and(|item| !item.deleted && !item.get("totp").is_empty());
+        let popup_otp = self.popup_visible && self.popup.clock_visible(&self.items);
+        let minute = self
+            .auto_sync
+            .last_success
+            .map(|at| at.elapsed().as_secs() / 60);
+        let minute_changed = minute != self.last_sync_minute;
+        self.last_sync_minute = minute;
+        let settings =
+            (main_visible && self.page == 2) || (self.popup_visible && self.popup.tab == 3);
+        (second_changed && (main_otp || popup_otp)) || (minute_changed && settings)
+    }
+
+    pub fn tick(&mut self) -> bool {
+        self.tick_at(now())
+    }
+
+    fn tick_at(&mut self, time: u64) -> bool {
+        let mut changed = self.updates.poll() | self.icons.poll() | self.clock_dirty(time);
         if time < self.last || core::expired(time - self.last, self.minutes) {
             self.lock();
-            return;
+            return true;
         }
         if self
             .copy
@@ -296,16 +333,18 @@ impl State {
         {
             self.copy = None;
             if self.message == "Copied" {
-                self.message = ""
+                self.message = "";
+                changed = true;
             }
         }
         if let Some(rx) = &self.pending {
             let response = match rx.try_recv() {
                 Ok(r) => r,
-                Err(mpsc::TryRecvError::Empty) => return,
+                Err(mpsc::TryRecvError::Empty) => return changed,
                 Err(_) => Err("Operation interrupted."),
             };
             self.pending = None;
+            changed = true;
             let background = std::mem::take(&mut self.background_refresh);
             match response {
                 Ok(Response::Verify(step, challenge)) => {
@@ -403,7 +442,7 @@ impl State {
                         self.lock();
                         self.native_resume = None;
                         self.message = message;
-                        return;
+                        return true;
                     }
                     self.message = message;
                     if message == bitwarden::UPGRADE_REQUIRED && self.step > 0 {
@@ -434,7 +473,9 @@ impl State {
             .ready(Instant::now(), self.account.is_some(), blocked)
         {
             self.refresh(true);
+            changed = true;
         }
+        changed
     }
     fn run(&mut self, job: impl FnOnce() -> bitwarden::Result<Response> + Send + 'static) {
         let (send, recv) = mpsc::channel();
@@ -787,4 +828,51 @@ fn lock_drops_pending_refresh_and_schedule() {
     state.lock();
     assert!(!state.busy() && !state.background_refresh && state.auto_sync.due.is_none());
     assert!(send.send(Err("synthetic stale response")).is_err());
+}
+
+#[test]
+fn idle_ticks_do_not_invalidate_locked_view_and_deadlines_still_apply() {
+    let mut state = State::new();
+    let start = state.last;
+    assert!(!state.tick_at(start));
+    assert!(!state.tick_at(start + 1));
+    state.password = SecretInput::new("synthetic password");
+    assert!(state.tick_at(start + state.minutes * 60 + 1));
+    assert!(state.password.is_empty());
+}
+
+#[test]
+fn pending_response_and_clipboard_expiry_still_invalidate() {
+    let mut state = State::new();
+    let start = state.last;
+    let (send, recv) = mpsc::channel();
+    state.pending = Some(recv);
+    assert!(!state.tick_at(start + 1));
+    send.send(Err("Synthetic response")).unwrap();
+    assert!(state.tick_at(start + 2));
+    assert_eq!(state.message, "Synthetic response");
+    state.copy("synthetic only".into());
+    let copied = state.copy.as_ref().unwrap().at;
+    assert!(!state.tick_at(copied + 29));
+    assert!(state.tick_at(copied + 30));
+    assert!(state.copy.is_none());
+}
+
+#[test]
+fn visible_otp_ticks_once_per_second() {
+    let mut state = State::new();
+    let start = state.last_clock_second;
+    state.items.push(Item {
+        kind: 1,
+        fields: [("totp".into(), SecretString::from("GEZDGNBVGY3TQOJQ"))].into(),
+        favorite: false,
+        deleted: false,
+        raw: serde_json::json!({"id":"fixture"}),
+    });
+    state.select(Some(0));
+    assert!(!state.clock_dirty(start));
+    assert!(state.clock_dirty(start + 1));
+    assert!(!state.clock_dirty(start + 1));
+    state.page = 1;
+    assert!(!state.clock_dirty(start + 2));
 }

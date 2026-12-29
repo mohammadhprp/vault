@@ -11,6 +11,8 @@ use std::{
 pub struct Cache {
     pub enabled: bool,
     images: HashMap<String, Pixels>,
+    // Avoid re-requesting a failed icon every automatic sync in the same session.
+    attempted: BTreeSet<String>,
     pending: Option<mpsc::Receiver<(String, TrayIcon)>>,
     lifetime: Option<std::sync::Arc<()>>,
 }
@@ -48,6 +50,7 @@ impl Cache {
     pub fn clear(&mut self) {
         self.lifetime = None;
         self.images.clear();
+        self.attempted.clear();
         self.pending = None
     }
     pub fn get(&self, item: &Item) -> Option<&Pixels> {
@@ -65,14 +68,18 @@ impl Cache {
         }
     }
     pub fn load(&mut self, items: &[Item], eu: bool) {
-        if !self.enabled {
+        if !self.enabled || self.pending.is_some() {
             return;
         }
         let domains: BTreeSet<_> = items
             .iter()
             .filter_map(host)
-            .filter(|d| !self.images.contains_key(d))
+            .filter(|d| !self.images.contains_key(d) && !self.attempted.contains(d))
             .collect();
+        if domains.is_empty() {
+            return;
+        }
+        self.attempted.extend(domains.iter().cloned());
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
         let lifetime = std::sync::Arc::new(());
@@ -118,7 +125,7 @@ impl Cache {
                 {
                     continue;
                 }
-                if let Ok(pic) = TrayIcon::from_png(&bytes)
+                if let Ok(pic) = TrayIcon::from_png_resized(&bytes, 96)
                     && tx.send((name, pic)).is_err()
                 {
                     break;
@@ -126,12 +133,38 @@ impl Cache {
             }
         });
     }
-    pub fn poll(&mut self) {
+    pub fn poll(&mut self) -> bool {
+        let mut changed = false;
         if let Some(rx) = &self.pending {
-            for (name, pic) in rx.try_iter() {
-                self.images
-                    .insert(name, Pixels::from_rgba(pic.width, pic.height, pic.rgba));
+            loop {
+                match rx.try_recv() {
+                    Ok((name, pic)) => {
+                        self.images
+                            .insert(name, Pixels::from_rgba(pic.width, pic.height, pic.rgba));
+                        changed = true;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        self.pending = None;
+                        self.lifetime = None;
+                        break;
+                    }
+                }
             }
         }
+        changed
     }
+}
+
+#[test]
+fn disconnected_icon_job_does_not_invalidate_or_remain_pending() {
+    let (send, receive) = mpsc::channel();
+    let mut cache = Cache::default();
+    cache.pending = Some(receive);
+    drop(send);
+    assert!(!cache.poll());
+    assert!(cache.pending.is_none());
+    cache.attempted.insert("example.invalid".into());
+    cache.clear();
+    assert!(cache.attempted.is_empty());
 }
